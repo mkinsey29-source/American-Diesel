@@ -1,1 +1,53 @@
-# American-Diesel
+# American Diesel — Android Tablet Truck Simulator (Unity 6 URP)
+
+**American Diesel** is a sim-cade American highway & severe-duty vocational truck simulator built in **Unity (Universal Render Pipeline)** specifically for **Android tablets** (10"–14.6" landscape, Vulkan + OpenGL ES 3).
+
+Drive iconic American long-nose show rigs, modern aerodynamic highway sleepers, and dedicated high-clearance vocational workhorses across **Cascade County**—a dense, GTA-style open world where Harbor City's port, tight retail docks, and distribution warehouses transition directly into Timber Ridge's rain-soaked muddy logging grades and Redrock Quarry.
+
+---
+
+## Key Features Implemented (Phase 1 Foundation + Vertical Slice)
+
+- **Realistic Road vs. Severe-Duty Vocational Separation ([`TruckCustomizationModels.cs`](Assets/_Project/Scripts/Simulation/TruckCustomizationModels.cs)):**
+  - **Classic Long-Nose & Heavy Highway Rigs:** Lore-friendly builds inspired by the **Kenworth W900L & W990**, **Peterbilt 389 & 589**, **Western Star 49X**, **Freightliner Classic XL**, and **Freightliner Coronado**—with deep customization (8" bullhauler/miter/flat-top stacks, 20" Texas chrome drop bumpers, bow-tie/14" drop visors, Vortox dual chrome air cleaners, stretched show wheelbases, watermelon cab lights, lowered show stance, stealth blacked-out vs. show chrome packages, two-tone & retro stripe paint).
+  - **Modern Aerodynamic Highway Cruisers:** Inspired by the **Freightliner Cascadia**, **Kenworth T680**, **Peterbilt 579**, and **Western Star 57X** with roof fairings and full aero side skirts.
+  - **Dedicated Severe-Duty Vocational Fleet:** Purpose-built high-clearance rigs inspired by the **Western Star 49X Vocational**, **Kenworth T880**, **Kenworth W900B**, **Peterbilt 567**, and **Freightliner 122SD** with realistic work-spec add-ons ONLY (heavy steel tow-pin bumpers, brush-guard bullbars, recovery winch bumpers, headache racks, amber LED strobe bars, forestry brush cages, dust snorkel pre-cleaners, 16-yard quarry dump beds, self-loader log bunks, 6×6 & 8×6 tri-drive, tire chains—never slammed show-chrome lowriders).
+- **Multi-Axle Heavy Haul & Realistic Trailer Lineup ([`TrailerHitchController.cs`](Assets/_Project/Scripts/Runtime/Vehicle/TrailerHitchController.cs)):**
+  - 53' Dry Vans, 53' Refrigerated Reefers (with front cooling unit), 48' Flatbeds, Log Bunk Trailers, Quarry End-Dumps, Fuel Tankers, Tri-Axle Lowboys, and **85-Ton Multi-Axle Heavy Haul RGNs (Jeep Dolly + Extra-Long Deck + Rear Booster Axle + Oversize Load Banners)** that genuinely demand wide swings through town intersections.
+- **Realistic World Depots ([`WorldDepotCatalog.cs`](Assets/_Project/Scripts/Simulation/WorldDepotCatalog.cs)):**
+  - Retail grocery/hardware docks accept realistic store deliveries (Dry Van / Reefer), while distribution warehouses, steel/lumber flatbed yards, heavy equipment yards, sawmills, logging landings, and quarries dispatch authentic freight and heavy machinery.
+- **Heavy Diesel Physics, Off-Road Mud & Downhill Stability ([`TruckController.cs`](Assets/_Project/Scripts/Runtime/Vehicle/TruckController.cs), [`DownhillStabilitySimulation.cs`](Assets/_Project/Scripts/Simulation/DownhillStabilitySimulation.cs)):**
+  - Gross Combination Weight (GCW) acceleration & hill-climb load, dynamic surface traction (`Asphalt`, `PackedGravel`, `LooseDirt`, `MudTrack`, `RiverFord`) blended with rain wetness, ground-clearance bottoming-out penalties if you take a lowered show rig into mud, `DIFF` lock, `AWD 6x6`, `L` Low-Range crawler, tire chains, downhill **Thermal Brake Fade**, **Jake Brake**, and the **Trailer Trolley / Spike Brake** to straighten a swinging trailer.
+- **First-Person Cab Interior & Live Working Side Mirrors ([`TruckCabInteriorController.cs`](Assets/_Project/Scripts/Runtime/Vehicle/TruckCabInteriorController.cs), [`TruckMirrorRig.cs`](Assets/_Project/Scripts/Runtime/Vehicle/TruckMirrorRig.cs)):**
+  - Authentic truck dash (animated steering wheel, analog speedo/tach/fuel needles, warning lamps, windshield wipers, and class-specific woodgrain/brushed/work-spec trim) plus live horizontally-flipped **RenderTexture Left & Right Side Mirrors** so you can drive 100% inside the cab.
+- **Diesel Truck-Stop Fueling ([`FuelStationZone.cs`](Assets/_Project/Scripts/Runtime/World/FuelStationZone.cs)):**
+  - Pull into a diesel fueling lane, stop, and hold **PUMP DIESEL** to refuel and pay per gallon.
+- **Heavy Diesel Engine Audio ([`DieselEngineAudioController.cs`](Assets/_Project/Scripts/Runtime/Audio/DieselEngineAudioController.cs)):**
+  - Distinct CAT C15, Detroit Series 60, Cummins X15, and PACCAR MX-13 acoustic profiles, straight-pipe vs. weed-burner stack gain, spooling turbo whistle, Jake Brake exhaust bark, air-brake release hiss, and dual-trumpet air horn (with procedural synthesis fallback ready immediately on Press Play).
+- **Ultra Photorealistic Photo Mode ([`PhotoModeStudioController.cs`](Assets/_Project/Scripts/Runtime/Camera/PhotoModeStudioController.cs)):**
+  - Pauses physics & mirrors to push URP `renderScale` up to `1.65x`, tight high-res shadows, LOD0 bias, a live **512px Hero Chrome ReflectionProbe bake**, Golden Hour sun elevation/azimuth sliders, telephoto focal length (FOV), weather sheen toggle, and 2× supersampled HD PNG screenshot export.
+- **Live Visible Automated Company Fleet & Modular Rollout ([`FleetAutomationModels.cs`](Assets/_Project/Scripts/Simulation/FleetAutomationModels.cs), [`AutomatedFleetTruckAgent.cs`](Assets/_Project/Scripts/Runtime/Gameplay/AutomatedFleetTruckAgent.cs)):**
+  - Focused Core Launch headliners (W900L, Peterman 389, T680 Aero, T880/49X Vocational) + unlockable Vintage CAT-powered W900 and expansion packs with per-model customization. Start with one self-driven truck, grow your company, and watch your own custom-built automated rigs physically drive routes across Cascade County earning live profit!
+
+---
+
+## Quick Start in Unity (PC / Mac → Android Tablet)
+
+1. Install **Unity Hub** + **Unity 6 LTS (`6000.0.x`)** with the **Android Build Support** module (Android SDK, NDK, and OpenJDK).
+2. Clone this repository and open the root folder (`American-Diesel`) in Unity Hub.
+3. In the Unity top menu bar, run the 3 one-click setup tools:
+   - `American Diesel > 1. Create Phase 1 Vertical Slice Scene`
+   - `American Diesel > 2. Configure Android Tablet Build Settings`
+   - `American Diesel > 3. Generate Default Truck & Contract Assets`
+4. Press **Play** in the Editor (WASD / Arrows to drive, `J` Jake Brake, `K` Diff-Lock, `X` AWD 6×6, `B` Trailer Spike Brake, `P` Park, `H` Air Horn — or tap the on-screen Android tablet HUD controls!).
+5. To deploy to your Android tablet: `File > Build Profiles > Android > Build and Run`.
+
+---
+
+## Running Simulation Unit Tests (No Unity Required)
+
+```bash
+dotnet run --project Tests/AmericanDiesel.Simulation.Tests/AmericanDiesel.Simulation.Tests.csproj
+```
+
+See [Docs/GAME_DESIGN_DOCUMENT.md](Docs/GAME_DESIGN_DOCUMENT.md) for the complete design blueprint and phased roadmap.

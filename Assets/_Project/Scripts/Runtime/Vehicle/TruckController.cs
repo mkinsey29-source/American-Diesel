@@ -1,0 +1,425 @@
+using System;
+using UnityEngine;
+using AmericanDiesel.Simulation;
+using AmericanDiesel.Runtime.World;
+
+namespace AmericanDiesel.Runtime.Vehicle
+{
+    [Serializable]
+    public struct TruckWheelSlot
+    {
+        public WheelCollider Collider;
+        public Transform VisualMesh;
+        public bool IsSteerAxle;
+        public bool IsRearDriveAxle;
+        public bool IsLeftSide;
+    }
+
+    /// <summary>
+    /// Sim-cade multi-axle American semi-truck physics controller supporting both
+    /// HighwayRoad rigs and SevereVocational 6x6 / 8x6 workhorses, with live mud traction,
+    /// ground-clearance bottoming detection, fuel consumption, tire chains, and anti-roll stabilization.
+    /// </summary>
+    [RequireComponent(typeof(Rigidbody))]
+    public class TruckController : MonoBehaviour
+    {
+        [Header("Axles & Wheels")]
+        [SerializeField] private TruckWheelSlot[] wheels;
+        [SerializeField] private Transform centerOfMassAnchor;
+        [SerializeField] private Transform fifthWheelPivot;
+        [SerializeField] private Light[] headlights;
+        [SerializeField] private Light[] amberStrobeLights;
+
+        [Header("Steering & Chassis Tuning")]
+        [SerializeField] private float lowSpeedMaxSteerAngle = 36f;
+        [SerializeField] private float highSpeedMaxSteerAngle = 14f;
+        [SerializeField] private float steeringResponseSpeed = 6.5f;
+        [SerializeField] private float antiRollForce = 28000f;
+        [SerializeField] private float downforceFactor = 35f;
+
+        [Header("Runtime Build Config")]
+        [SerializeField] private TruckBuildConfig buildConfig = new TruckBuildConfig();
+
+        private Rigidbody _rb;
+        private DrivetrainSimulation _drivetrain;
+        private DrivetrainOutput _lastOutput;
+        private SurfacePhysicsResult _currentSurfaceStats;
+        private TerrainSurfaceType _dominantSurface = TerrainSurfaceType.Asphalt;
+
+        private float _steerInput;
+        private float _smoothedSteer;
+        private float _throttleInput;
+        private float _brakeInput;
+        private DriveMode _driveMode = DriveMode.DriveAuto;
+        private int _requestedManualGear = 1;
+        private bool _parkingBrake;
+        private bool _diffLockEngaged;
+        private bool _awd6x6Engaged;
+        private bool _jakeBrakeEnabled = true;
+        private bool _headlightsOn = true;
+        private bool _strobesOn;
+        private bool _wipersOn;
+        private bool _tireChainsActive;
+
+        public DrivetrainOutput Telemetry => _lastOutput;
+        public SurfacePhysicsResult CurrentSurfaceStats => _currentSurfaceStats;
+        public TerrainSurfaceType DominantSurface => _dominantSurface;
+        public DriveMode CurrentDriveMode => _driveMode;
+        public TruckBuildConfig BuildConfig => buildConfig;
+        public Transform FifthWheelPivot => fifthWheelPivot;
+        public bool ParkingBrake => _parkingBrake;
+        public bool DiffLockEngaged => _diffLockEngaged;
+        public bool Awd6x6Engaged => _awd6x6Engaged;
+        public bool JakeBrakeEnabled => _jakeBrakeEnabled;
+        public bool HeadlightsOn => _headlightsOn;
+        public bool StrobesOn => _strobesOn;
+        public bool WipersOn => _wipersOn;
+        public bool TireChainsActive => _tireChainsActive;
+        public float SmoothedSteer => _smoothedSteer;
+        public Rigidbody Body => _rb;
+        public float FuelRemainingLiters => _drivetrain != null ? _drivetrain.FuelLiters : 0f;
+        public float FuelCapacityLiters => _drivetrain != null ? _drivetrain.FuelCapacityLiters : 680f;
+        public float FuelNormalized => FuelCapacityLiters > 0f ? Mathf.Clamp01(FuelRemainingLiters / FuelCapacityLiters) : 0f;
+        public bool IsLowFuel => FuelNormalized < 0.15f;
+
+        private void Awake()
+        {
+            _rb = GetComponent<Rigidbody>();
+            InitializeFromConfig(buildConfig);
+        }
+
+        public void ConfigureRuntimeParts(
+            TruckWheelSlot[] wheelSlots,
+            Transform comAnchor,
+            Transform fifthWheel,
+            Light[] truckHeadlights,
+            Light[] strobeLights = null)
+        {
+            wheels = wheelSlots;
+            centerOfMassAnchor = comAnchor;
+            fifthWheelPivot = fifthWheel;
+            headlights = truckHeadlights;
+            amberStrobeLights = strobeLights;
+            ApplyCenterOfMass();
+            ApplyHeadlights();
+        }
+
+        public void InitializeFromConfig(TruckBuildConfig config)
+        {
+            buildConfig = config ?? new TruckBuildConfig();
+            TruckCustomizationValidator.SanitizeToDutyClass(buildConfig);
+            if (_rb == null) _rb = GetComponent<Rigidbody>();
+
+            _rb.mass = Mathf.Max(6500f, buildConfig.ChassisMassKg);
+            _rb.linearDamping = 0.05f;
+            _rb.angularDamping = 0.55f;
+            ApplyCenterOfMass();
+
+            float tankLiters = buildConfig.CabStyle == CabStyle.HighRoofAeroSleeper ? 1050f :
+                               buildConfig.CabStyle == CabStyle.FlatTopSleeper ? 850f : 600f;
+
+            var drivetrainConfig = new DrivetrainConfig
+            {
+                Horsepower = buildConfig.EngineHorsepower,
+                PeakTorqueNm = buildConfig.PeakTorqueNm,
+                FinalDriveRatio = buildConfig.DutyClass == TruckDutyClass.SevereVocational ? 4.30f : 3.55f,
+                FuelCapacityLiters = tankLiters
+            };
+            _drivetrain = new DrivetrainSimulation(drivetrainConfig);
+
+            if (!buildConfig.SupportsAwd6x6) _awd6x6Engaged = false;
+            if (!buildConfig.HasDiffLock) _diffLockEngaged = false;
+            _tireChainsActive = buildConfig.HasTireChains;
+            _strobesOn = buildConfig.HasAmberStrobeBar;
+
+            ApplySuspensionRideHeight();
+            ApplyHeadlights();
+        }
+
+        public void SetDriverInputs(float steer, float throttle, float brake)
+        {
+            _steerInput = Mathf.Clamp(steer, -1f, 1f);
+            _throttleInput = Mathf.Clamp01(throttle);
+            _brakeInput = Mathf.Clamp01(brake);
+        }
+
+        public void SetDriveMode(DriveMode mode) => _driveMode = mode;
+
+        public void ShiftManualGear(int delta)
+        {
+            _driveMode = DriveMode.SequentialManual;
+            _requestedManualGear = Mathf.Clamp(_requestedManualGear + delta, 1, 10);
+        }
+
+        public void ToggleParkingBrake() => _parkingBrake = !_parkingBrake;
+        public void ToggleJakeBrake() => _jakeBrakeEnabled = !_jakeBrakeEnabled;
+        public void ToggleWipers() => _wipersOn = !_wipersOn;
+        public void ToggleStrobes() => _strobesOn = !_strobesOn;
+
+        public void ToggleDiffLock()
+        {
+            if (buildConfig.HasDiffLock) _diffLockEngaged = !_diffLockEngaged;
+        }
+
+        public void ToggleAwd6x6()
+        {
+            if (buildConfig.SupportsAwd6x6) _awd6x6Engaged = !_awd6x6Engaged;
+        }
+
+        public void ToggleTireChains()
+        {
+            if (buildConfig.DutyClass == TruckDutyClass.SevereVocational)
+            {
+                _tireChainsActive = !_tireChainsActive;
+            }
+        }
+
+        public void ToggleHeadlights()
+        {
+            _headlightsOn = !_headlightsOn;
+            ApplyHeadlights();
+        }
+
+        public void AddFuelLiters(float liters)
+        {
+            _drivetrain?.AddFuel(liters);
+        }
+
+        public void RefuelFull()
+        {
+            _drivetrain?.RefuelFull();
+        }
+
+        private void ApplySuspensionRideHeight()
+        {
+            if (wheels == null) return;
+            float suspDist;
+            switch (buildConfig.SuspensionStance)
+            {
+                case SuspensionStance.ShowLowered:
+                    suspDist = 0.14f;
+                    break;
+                case SuspensionStance.VocationalHighClearance:
+                    suspDist = 0.30f;
+                    break;
+                case SuspensionStance.LiftedForestryOffRoad:
+                    suspDist = 0.38f;
+                    break;
+                case SuspensionStance.HighwayStandard:
+                default:
+                    suspDist = 0.22f;
+                    break;
+            }
+
+            for (int i = 0; i < wheels.Length; i++)
+            {
+                if (wheels[i].Collider != null)
+                {
+                    wheels[i].Collider.suspensionDistance = suspDist;
+                }
+            }
+        }
+
+        private void ApplyCenterOfMass()
+        {
+            if (_rb == null) return;
+            if (centerOfMassAnchor != null)
+            {
+                _rb.centerOfMass = transform.InverseTransformPoint(centerOfMassAnchor.position);
+            }
+            else
+            {
+                _rb.centerOfMass = new Vector3(0f, 0.72f, 0.45f);
+            }
+        }
+
+        private void ApplyHeadlights()
+        {
+            if (headlights == null) return;
+            for (int i = 0; i < headlights.Length; i++)
+            {
+                if (headlights[i] != null) headlights[i].enabled = _headlightsOn;
+            }
+        }
+
+        private void Update()
+        {
+            // Flash amber vocational/heavy-haul roof strobes when enabled
+            if (amberStrobeLights != null && amberStrobeLights.Length > 0)
+            {
+                bool flash = _strobesOn && (Mathf.FloorToInt(Time.time * 6f) % 2 == 0);
+                for (int i = 0; i < amberStrobeLights.Length; i++)
+                {
+                    if (amberStrobeLights[i] != null) amberStrobeLights[i].enabled = flash;
+                }
+            }
+        }
+
+        private void FixedUpdate()
+        {
+            if (_drivetrain == null || wheels == null || wheels.Length == 0) return;
+
+            float dt = Time.fixedDeltaTime;
+            float forwardSpeedMps = Vector3.Dot(_rb.linearVelocity, transform.forward);
+
+            var input = new DrivetrainInput
+            {
+                Throttle = _throttleInput,
+                Brake = _brakeInput,
+                Mode = _driveMode,
+                ParkingBrake = _parkingBrake,
+                JakeBrakeEnabled = _jakeBrakeEnabled,
+                RequestedManualGear = _requestedManualGear,
+                ForwardSpeedMps = forwardSpeedMps
+            };
+            _lastOutput = _drivetrain.Step(input, dt);
+
+            _smoothedSteer = Mathf.MoveTowards(_smoothedSteer, _steerInput, dt * steeringResponseSpeed);
+            float speedFactor = Mathf.Clamp01(_lastOutput.SpeedMph / 60f);
+            float maxSteer = Mathf.Lerp(lowSpeedMaxSteerAngle, highSpeedMaxSteerAngle, speedFactor);
+            if (_diffLockEngaged && _dominantSurface == TerrainSurfaceType.Asphalt)
+            {
+                maxSteer *= 0.85f;
+            }
+
+            int drivenWheelCount = 0;
+            for (int i = 0; i < wheels.Length; i++)
+            {
+                if (IsWheelDriven(wheels[i])) drivenWheelCount++;
+            }
+            drivenWheelCount = Mathf.Max(1, drivenWheelCount);
+
+            float torquePerWheel = _lastOutput.TotalWheelDriveTorqueNm / drivenWheelCount;
+            float brakePerWheel = _lastOutput.TotalServiceBrakeTorqueNm / wheels.Length;
+            float weatherWetness = WeatherManager.Instance != null ? WeatherManager.Instance.Wetness : 0f;
+
+            TerrainSurfaceType worstSurface = TerrainSurfaceType.Asphalt;
+            float avgDrag = 0f;
+            int groundedCount = 0;
+            SurfacePhysicsResult worstStats = SurfacePhysicsCalculator.Evaluate(
+                TerrainSurfaceType.Asphalt,
+                buildConfig.TireCompound,
+                weatherWetness,
+                _diffLockEngaged,
+                _awd6x6Engaged,
+                0f,
+                buildConfig.SuspensionStance,
+                _tireChainsActive);
+
+            for (int i = 0; i < wheels.Length; i++)
+            {
+                TruckWheelSlot slot = wheels[i];
+                if (slot.Collider == null) continue;
+
+                if (slot.IsSteerAxle) slot.Collider.steerAngle = _smoothedSteer * maxSteer;
+
+                TerrainSurfaceType wheelSurface = TerrainSurfaceType.Asphalt;
+                float mudDepth = 0f;
+                bool grounded = slot.Collider.GetGroundHit(out WheelHit hit);
+                if (grounded && hit.collider != null)
+                {
+                    groundedCount++;
+                    SurfaceZone zone = hit.collider.GetComponent<SurfaceZone>();
+                    if (zone != null)
+                    {
+                        wheelSurface = zone.SurfaceType;
+                        mudDepth = zone.MudDepth;
+                    }
+                }
+
+                SurfacePhysicsResult surfaceStats = SurfacePhysicsCalculator.Evaluate(
+                    wheelSurface,
+                    buildConfig.TireCompound,
+                    weatherWetness,
+                    _diffLockEngaged,
+                    _awd6x6Engaged,
+                    mudDepth,
+                    buildConfig.SuspensionStance,
+                    _tireChainsActive);
+
+                if ((int)wheelSurface >= (int)worstSurface)
+                {
+                    worstSurface = wheelSurface;
+                    worstStats = surfaceStats;
+                }
+                avgDrag += surfaceStats.RollingDrag;
+
+                WheelFrictionCurve fwdFriction = slot.Collider.forwardFriction;
+                fwdFriction.stiffness = surfaceStats.ForwardGrip;
+                slot.Collider.forwardFriction = fwdFriction;
+
+                WheelFrictionCurve sideFriction = slot.Collider.sidewaysFriction;
+                sideFriction.stiffness = surfaceStats.LateralGrip;
+                slot.Collider.sidewaysFriction = sideFriction;
+
+                float appliedTorque = IsWheelDriven(slot) ? torquePerWheel : 0f;
+                if (_diffLockEngaged && grounded && Mathf.Abs(hit.forwardSlip) > 0.65f)
+                {
+                    appliedTorque *= 0.85f;
+                }
+
+                slot.Collider.motorTorque = appliedTorque;
+                slot.Collider.brakeTorque = brakePerWheel;
+
+                if (slot.VisualMesh != null)
+                {
+                    slot.Collider.GetWorldPose(out Vector3 pos, out Quaternion rot);
+                    if (grounded && surfaceStats.SinkageMeters > 0.005f)
+                    {
+                        pos -= transform.up * surfaceStats.SinkageMeters;
+                    }
+                    slot.VisualMesh.position = pos;
+                    slot.VisualMesh.rotation = rot;
+                }
+            }
+
+            _dominantSurface = worstSurface;
+            _currentSurfaceStats = worstStats;
+
+            if (groundedCount > 0)
+            {
+                float normalizedDrag = avgDrag / wheels.Length;
+                Vector3 horizontalVel = new Vector3(_rb.linearVelocity.x, 0f, _rb.linearVelocity.z);
+                _rb.AddForce(-horizontalVel * (_rb.mass * normalizedDrag * 1.45f), ForceMode.Force);
+                _rb.AddForce(-transform.up * (downforceFactor * horizontalVel.magnitude), ForceMode.Force);
+                ApplyAntiRollStabilization();
+            }
+        }
+
+        private bool IsWheelDriven(TruckWheelSlot slot)
+        {
+            if (slot.IsRearDriveAxle) return true;
+            if (slot.IsSteerAxle && _awd6x6Engaged && buildConfig.SupportsAwd6x6) return true;
+            return false;
+        }
+
+        private void ApplyAntiRollStabilization()
+        {
+            for (int i = 0; i + 1 < wheels.Length; i += 2)
+            {
+                WheelCollider left = wheels[i].Collider;
+                WheelCollider right = wheels[i + 1].Collider;
+                if (left == null || right == null) continue;
+
+                float travelL = 1.0f;
+                float travelR = 1.0f;
+
+                bool groundedL = left.GetGroundHit(out WheelHit hitL);
+                if (groundedL)
+                {
+                    travelL = (-left.transform.InverseTransformPoint(hitL.point).y - left.radius) / left.suspensionDistance;
+                }
+
+                bool groundedR = right.GetGroundHit(out WheelHit hitR);
+                if (groundedR)
+                {
+                    travelR = (-right.transform.InverseTransformPoint(hitR.point).y - right.radius) / right.suspensionDistance;
+                }
+
+                float rollForce = (travelL - travelR) * antiRollForce;
+                if (groundedL) _rb.AddForceAtPosition(left.transform.up * -rollForce, left.transform.position);
+                if (groundedR) _rb.AddForceAtPosition(right.transform.up * rollForce, right.transform.position);
+            }
+        }
+    }
+}

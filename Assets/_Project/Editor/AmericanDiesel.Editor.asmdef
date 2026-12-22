@@ -1,0 +1,19 @@
+{
+  "name": "AmericanDiesel.Editor",
+  "rootNamespace": "AmericanDiesel.Editor",
+  "references": [
+    "AmericanDiesel.Simulation",
+    "AmericanDiesel.Runtime"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}
