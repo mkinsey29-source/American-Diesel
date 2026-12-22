@@ -7,6 +7,7 @@ using AmericanDiesel.Runtime.CameraSystem;
 using AmericanDiesel.Runtime.Gameplay;
 using AmericanDiesel.Runtime.Character;
 using AmericanDiesel.Runtime.HQ;
+using AmericanDiesel.Runtime.Navigation;
 
 namespace AmericanDiesel.Runtime.UI
 {
@@ -14,7 +15,8 @@ namespace AmericanDiesel.Runtime.UI
     /// Full Android Tablet & Steam PC HUD for American Diesel.
     /// Features per-transmission shifting, 3-stage Jake Brake, Air Brake PSI, physical 5th-wheel
     /// coupling, precision backing telemetry, live 3D dock alignment, 6-zone damage callouts,
-    /// diesel pumping, STEP OUT on-foot walking, regional sector display, live mirrors, and Photo Studio UI.
+    /// diesel pumping, STEP OUT on-foot walking, regional sector display, live Truck GPS sync,
+    /// live mirrors, and Photo Studio UI.
     /// </summary>
     public class TabletHudController : MonoBehaviour
     {
@@ -32,6 +34,8 @@ namespace AmericanDiesel.Runtime.UI
         [SerializeField] private HqDispatchAndShopUi hqUi;
         [SerializeField] private WorldSectorStreamer sectorStreamer;
         [SerializeField] private TruckRolloverAndWinchController rolloverWinch;
+        [SerializeField] private GpsNavigationController gpsNav;
+        [SerializeField] private GpsMapHudController gpsMapHud;
 
         private readonly DownhillStabilitySimulation _downhillSim = new DownhillStabilitySimulation();
         private DownhillStabilityOutput _downhillTelemetry;
@@ -68,7 +72,9 @@ namespace AmericanDiesel.Runtime.UI
             CabEntryExitController targetCabExit = null,
             HqDispatchAndShopUi targetHqUi = null,
             WorldSectorStreamer targetStreamer = null,
-            TruckRolloverAndWinchController targetRolloverWinch = null)
+            TruckRolloverAndWinchController targetRolloverWinch = null,
+            GpsNavigationController targetGpsNav = null,
+            GpsMapHudController targetGpsMapHud = null)
         {
             truck = targetTruck;
             trailer = targetTrailer;
@@ -84,6 +90,8 @@ namespace AmericanDiesel.Runtime.UI
             hqUi = targetHqUi;
             sectorStreamer = targetStreamer;
             rolloverWinch = targetRolloverWinch;
+            gpsNav = targetGpsNav;
+            gpsMapHud = targetGpsMapHud;
         }
 
         private void FixedUpdate()
@@ -151,8 +159,10 @@ namespace AmericanDiesel.Runtime.UI
         private void OnGUI()
         {
             if (truck == null) return;
-            // Hide driving HUD cleanly when walking on foot around the HQ Yard or using Office/Shop modals
-            if ((cabEntryExit != null && cabEntryExit.IsOnFoot) || (hqUi != null && hqUi.IsModalOpen))
+            // Hide driving HUD cleanly when walking on foot, using HQ Office/Shop modals, or viewing the Full Regional GPS Map
+            if ((cabEntryExit != null && cabEntryExit.IsOnFoot) ||
+                (hqUi != null && hqUi.IsModalOpen) ||
+                (gpsMapHud != null && gpsMapHud.IsFullMapOpen))
             {
                 return;
             }
@@ -218,7 +228,7 @@ namespace AmericanDiesel.Runtime.UI
                 $"{sectorTag}  |  {jobLine}",
                 _labelStyle);
 
-            float btnW = 86f * scale;
+            float btnW = 84f * scale;
             float btnH = 44f * scale;
             float x = w - 18f;
 
@@ -249,12 +259,17 @@ namespace AmericanDiesel.Runtime.UI
                 if (assembler != null)
                 {
                     TruckBuildConfig next = assembler.CyclePreset(truck);
+                    gpsNav?.RouteToActiveContract();
                     jobSession?.ShowToast($"Rig: {next.PresetName} ({next.Transmission})");
                 }
             }
 
             x -= btnW + 5f;
-            if (GUI.Button(new Rect(x, 18f, btnW, btnH), "NEXT LOAD", _buttonStyle)) jobSession?.CycleContract();
+            if (GUI.Button(new Rect(x, 18f, btnW, btnH), "NEXT LOAD", _buttonStyle))
+            {
+                jobSession?.CycleContract();
+                gpsNav?.RouteToActiveContract();
+            }
 
             if (jobSession != null && !string.IsNullOrEmpty(jobSession.StatusToast))
             {

@@ -10,14 +10,16 @@ using AmericanDiesel.Runtime.Gameplay;
 using AmericanDiesel.Runtime.Traffic;
 using AmericanDiesel.Runtime.Character;
 using AmericanDiesel.Runtime.HQ;
+using AmericanDiesel.Runtime.Navigation;
 
 namespace AmericanDiesel.Runtime.Bootstrap
 {
     /// <summary>
-    /// Pacific Northwest Cascade County Vertical Slice & Phase 3 Regional/HQ Bootstrap.
+    /// Pacific Northwest Cascade County Vertical Slice & Phase 5 Steam Regional GPS Bootstrap.
     /// Builds the Company HQ (Walk-In Dispatch Office, 2-Bay Drive-In Customization Shop,
     /// Outdoor Fleet Parking Yard), AASHTO-scaled Harbor City boulevards with 4-way signals
-    /// and AI traffic, 4 realistic docks, 1 km regional sector streamer (16x16 km twin-metro),
+    /// and AI traffic, 4 detailed rural backcountry zones, 24x20 km twin-metro regional streamer,
+    /// full commercial Truck GPS Navigation (in-cab dash screen + [M] Steam Regional Map),
     /// first-person on-foot walking, and a fully equipped Road/Vocational semi-truck.
     /// </summary>
     public class VerticalSliceBootstrap : MonoBehaviour
@@ -69,6 +71,7 @@ namespace AmericanDiesel.Runtime.Bootstrap
             TruckMirrorRig mirrorRig;
             Transform cabEyeAnchor;
             Transform hoodCamAnchor;
+            Renderer inCabGpsScreenRenderer;
             Vector3 truckSpawn = hqRefs.PlayerTruckSpawnPoint != null ? hqRefs.PlayerTruckSpawnPoint.position : new Vector3(3.66f, 1.35f, 8f);
             BuildPlayerTruck(
                 urpLit,
@@ -78,7 +81,8 @@ namespace AmericanDiesel.Runtime.Bootstrap
                 out assembler,
                 out mirrorRig,
                 out cabEyeAnchor,
-                out hoodCamAnchor);
+                out hoodCamAnchor,
+                out inCabGpsScreenRenderer);
 
             // Attach an on-foot cab door interactable so the walking driver can climb right back in!
             GameObject cabDoorSpot = new GameObject("Socket_CabDoorInteract");
@@ -143,13 +147,22 @@ namespace AmericanDiesel.Runtime.Bootstrap
             HqDispatchAndShopUi hqUi = uiGo.AddComponent<HqDispatchAndShopUi>();
             hqUi.Bind(truck, assembler, damageCtrl, jobs, cabEntryExit, hqRefs);
 
-            // 9. Regional 16x16 km 1-km Sector World Streamer (Steam PC vs. Android Tablet profiles)
+            // 9. Regional 24x20 km Sector Streamer + Full Steam PC Commercial Truck GPS Navigation!
             GameObject streamerGo = new GameObject("RegionalWorldSectorStreamer");
             WorldSectorStreamer sectorStreamer = streamerGo.AddComponent<WorldSectorStreamer>();
             sectorStreamer.Initialize(truck.transform);
 
+            GpsNavigationController gpsNav = uiGo.AddComponent<GpsNavigationController>();
+            gpsNav.Bind(truck, jobs);
+
+            TruckCabGpsDisplay cabGpsDisplay = truck.gameObject.AddComponent<TruckCabGpsDisplay>();
+            cabGpsDisplay.Configure(truck, gpsNav, inCabGpsScreenRenderer);
+
+            GpsMapHudController gpsMapHud = uiGo.AddComponent<GpsMapHudController>();
+            gpsMapHud.Bind(truck, gpsNav, cabGpsDisplay, cabEntryExit, hqUi);
+
             TabletHudController hud = uiGo.AddComponent<TabletHudController>();
-            hud.BindSystems(truck, trailer, assembler, mirrorRig, inputMgr, camRig, jobs, photoStudio, dieselAudio, damageCtrl, cabEntryExit, hqUi, sectorStreamer, rolloverWinch);
+            hud.BindSystems(truck, trailer, assembler, mirrorRig, inputMgr, camRig, jobs, photoStudio, dieselAudio, damageCtrl, cabEntryExit, hqUi, sectorStreamer, rolloverWinch, gpsNav, gpsMapHud);
 
             // 10. Spawn Harbor City AI Traffic Fleet (obeys 4-way lights & yields for wide turns/backing!)
             GameObject trafficGo = new GameObject("HarborCityTrafficManager");
@@ -376,7 +389,8 @@ namespace AmericanDiesel.Runtime.Bootstrap
             out ModularTruckAssembler assembler,
             out TruckMirrorRig mirrorRig,
             out Transform cabEyeAnchor,
-            out Transform hoodCamAnchor)
+            out Transform hoodCamAnchor,
+            out Renderer inCabGpsScreenRenderer)
         {
             GameObject root = new GameObject("PlayerSemiTruck");
             root.transform.position = spawnPos;
@@ -500,6 +514,17 @@ namespace AmericanDiesel.Runtime.Bootstrap
             Renderer lowFuelLamp = CreateBlock("DashLowFuelLamp", root.transform, new Vector3(-0.12f, 1.95f, 0.98f), new Vector3(0.05f, 0.05f, 0.03f), darkFrameMat, false).GetComponent<Renderer>();
             Renderer diffLamp = CreateBlock("DashDiffLamp", root.transform, new Vector3(-0.04f, 1.95f, 0.98f), new Vector3(0.05f, 0.05f, 0.03f), darkFrameMat, false).GetComponent<Renderer>();
             Renderer jakeLamp = CreateBlock("DashJakeLamp", root.transform, new Vector3(0.04f, 1.95f, 0.98f), new Vector3(0.05f, 0.05f, 0.03f), darkFrameMat, false).GetComponent<Renderer>();
+
+            // Mounted Physical 3D In-Cab Truck GPS Screen (center dash, angled slightly toward driver!)
+            GameObject gpsFrame = CreateBlock("InCabGpsMonitorFrame", root.transform, new Vector3(0.24f, 1.98f, 1.04f), new Vector3(0.32f, 0.24f, 0.04f), darkFrameMat, false);
+            gpsFrame.transform.localRotation = Quaternion.Euler(8f, -18f, 0f);
+            GameObject gpsScreen = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            gpsScreen.name = "InCabDashGpsScreen";
+            Destroy(gpsScreen.GetComponent<Collider>());
+            gpsScreen.transform.SetParent(gpsFrame.transform, false);
+            gpsScreen.transform.localPosition = new Vector3(0f, 0f, -0.55f);
+            gpsScreen.transform.localScale = new Vector3(0.90f, 0.88f, 1f);
+            inCabGpsScreenRenderer = gpsScreen.GetComponent<Renderer>();
 
             GameObject leftMirrorGlass = CreateBlock("LeftMirrorGlass", root.transform, new Vector3(-1.38f, 2.18f, 1.02f), new Vector3(0.24f, 0.48f, 0.04f), glassMat, false);
             leftMirrorGlass.transform.localRotation = Quaternion.Euler(0f, 18f, 0f);

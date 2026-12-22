@@ -32,6 +32,10 @@ namespace AmericanDiesel.Simulation.Tests
             Run("CompanyHqYardState_ManagesStallsAndShopBayCleanly", TestCompanyHqYard);
             Run("RolloverAndMudStuck_DetectsHighCogTippingAndBoggedDownState", TestRolloverAndMudStuck);
             Run("HydraulicRecoveryWinch_VocationalWinchBumperOutpullsHighwayStrap", TestHydraulicRecoveryWinch);
+            Run("SteamFullCityScale_Exceeds90IntersectionsAnd130Docks", TestSteamFullCityScale);
+            Run("TruckGps_LowBridgeAvoidanceRoutesTallReeferAroundUnderpass", TestTruckGpsLowBridgeAvoidance);
+            Run("TruckGps_OversizeRgnAvoids42TonBridgeAndWarnsWideSwing", TestTruckGpsHeavyHaulTwinMetro);
+            Run("TruckGps_LoweredShowRigAvoidsDeepMudWhileVocationalRoutes", TestTruckGpsVocationalVsLoweredShowRig);
 
             Console.WriteLine($"\nAmerican Diesel Simulation Tests: {_passed} passed, {_failed} failed.");
             return _failed == 0 ? 0 : 1;
@@ -426,6 +430,60 @@ namespace AmericanDiesel.Simulation.Tests
 
             Assert(vocForce >= 200000f && vocForce > hwyForce * 3.0f, "Severe-duty HeavyRecoveryWinch should pull >3x stronger than highway strap.");
             Assert(outOfRange == 0f, "Winch beyond 32m max reach must return 0 pull force.");
+        }
+
+        private static void TestSteamFullCityScale()
+        {
+            RegionalCorridorMap.ComputeRegionalTotals(out int steamSectors, out int steamSignals, out int steamDocks, out int steamStops, androidCompactOnly: false);
+            RegionalCorridorMap.ComputeRegionalTotals(out int androidSectors, out int androidSignals, out int androidDocks, out _, androidCompactOnly: true);
+
+            Assert(steamSectors >= 33 && steamSignals >= 90 && steamDocks >= 130 && steamStops >= 8,
+                $"Expected Steam PC Full Scale >=33 sectors, >=90 signals, >=130 docks, >=8 stops; got {steamSectors}/{steamSignals}/{steamDocks}/{steamStops}.");
+            Assert(androidSectors < steamSectors && androidSignals >= 40 && androidDocks >= 65,
+                "Android compact edition should be leaner than Steam PC while still offering 40+ intersections and 65+ docks.");
+        }
+
+        private static void TestTruckGpsLowBridgeAvoidance()
+        {
+            TruckGpsRoadGraph graph = RegionalRoadNetworkCatalog.BuildPacificNorthwestSteamRoadGraph();
+            TruckBuildConfig highSleeper = TruckCatalog.GetHighwayPresets()[0]; // 4.12m (13'6")
+            VocationalContract reeferJob = ContractEconomyManager.CreateStarterContracts().First(c => c.TrailerType == TrailerType.Reefer53);
+            TruckRoutingProfile tallProfile = TruckRoutingProfile.CreateForRig(highSleeper, reeferJob);
+
+            GpsRoutePlan route = graph.ComputeTruckRoute("hc_downtown_west", "hc_midtown_hardware", tallProfile);
+            Assert(route.Success, "Tall 13'6\" reefer should find a truck-legal beltway bypass route.");
+            Assert(!route.Steps.Any(s => s.NodeId == "hc_old_underpass"),
+                "Truck GPS must NEVER route a 13'6\" (4.12m) reefer under the 12'8\" (3.86m) Old Waterfront Rail Underpass!");
+            Assert(route.RestrictedSegmentsAvoided > 0, "Route should report avoiding the low-clearance bridge.");
+        }
+
+        private static void TestTruckGpsHeavyHaulTwinMetro()
+        {
+            TruckGpsRoadGraph graph = RegionalRoadNetworkCatalog.BuildPacificNorthwestSteamRoadGraph();
+            TruckBuildConfig triDrive = TruckCatalog.GetVocationalPresets().First(p => p.ChassisId == TruckChassisId.Peterman567Vocational);
+            VocationalContract heavyRgn = ContractEconomyManager.CreateStarterContracts().First(c => c.IsOversizeHeavyHaul);
+            TruckRoutingProfile rgnProfile = TruckRoutingProfile.CreateForRig(triDrive, heavyRgn);
+
+            // Full Steam PC twin-metro haul: Harbor City HQ -> Cascade Falls North Power Plant!
+            GpsRoutePlan route = graph.ComputeTruckRoute("hq_yard", "cf_power_plant", rgnProfile);
+            Assert(route.Success, "85-ton Multi-Axle Heavy Haul RGN should find a legal route from Harbor City HQ to Cascade Falls Power Plant.");
+            Assert(route.TotalDistanceMeters > 16000f, $"Expected twin-metro haul >16 km, got {route.TotalDistanceMeters:0}m.");
+            Assert(!route.Steps.Any(s => s.NodeId == "town_cedar_creek"), "85-ton RGN must avoid the 42-ton Cedar Creek County Bridge.");
+            Assert(route.Steps.Any(s => s.NodeId == "i5_gorge_bypass"), "85-ton RGN should route via the I-5 Gorge Viaduct Heavy-Haul Bypass.");
+            Assert(route.Steps.Any(s => s.WideSwingAdvisory), "Heavy Haul RGN turns should emit WIDE SWING (RGN) advisories.");
+        }
+
+        private static void TestTruckGpsVocationalVsLoweredShowRig()
+        {
+            TruckGpsRoadGraph graph = RegionalRoadNetworkCatalog.BuildPacificNorthwestSteamRoadGraph();
+            TruckBuildConfig loweredShow = TruckCatalog.GetHighwayPresets().First(p => p.SuspensionStance == SuspensionStance.ShowLowered);
+            TruckBuildConfig voc6x6 = TruckCatalog.GetVocationalPresets()[0];
+
+            GpsRoutePlan loweredToTimber = graph.ComputeTruckRoute("hq_yard", "dock_timber", TruckRoutingProfile.CreateForRig(loweredShow));
+            GpsRoutePlan vocToTimber = graph.ComputeTruckRoute("hq_yard", "dock_timber", TruckRoutingProfile.CreateForRig(voc6x6));
+
+            Assert(!loweredToTimber.Success, "Lowered show-truck must be blocked from routing into deep mud Timber Ridge Landing.");
+            Assert(vocToTimber.Success && vocToTimber.Steps.Count >= 4, "Lifted 6x6 vocational rig must legally route to Timber Ridge Clear-Cut Landing.");
         }
 
         private static void Run(string name, Action test)
