@@ -27,6 +27,9 @@ namespace AmericanDiesel.Simulation.Tests
             Run("RoadScaleStandards_RgnOffTracksMoreAndRequiresSlowerCorners", TestRoadScaleAndRgnOffTracking);
             Run("TruckDamageModel_CurbScrubsImpactsAndEnginePowerDerating", TestTruckDamageModel);
             Run("BackingAndDockSimulation_PrecisionCreepAndTightAlleyScoring", TestBackingAndDockScoring);
+            Run("RegionalCorridorMap_TwinMetroScaleAndSectorStreamingRing", TestRegionalCorridorScale);
+            Run("PlatformProfiles_DifferentiateSteamPcAndAndroidTablets", TestPlatformProfiles);
+            Run("CompanyHqYardState_ManagesStallsAndShopBayCleanly", TestCompanyHqYard);
 
             Console.WriteLine($"\nAmerican Diesel Simulation Tests: {_passed} passed, {_failed} failed.");
             return _failed == 0 ? 0 : 1;
@@ -321,6 +324,44 @@ namespace AmericanDiesel.Simulation.Tests
             });
             Assert(perfect.IsValidToComplete && perfect.DifficultyPayoutBonusRate >= 0.35f,
                 "Clean Tight Urban Alley dock with parking brake set should complete and award +35% bonus.");
+        }
+
+        private static void TestRegionalCorridorScale()
+        {
+            RegionalCorridorMap.ComputeRegionalTotals(out int sectors, out int signals, out int docks, out int stops);
+            Assert(sectors >= 16, $"Expected >=16 blueprint sectors across twin-metro region, got {sectors}.");
+            Assert(signals >= 40, $"Expected >=40 signalized intersections across Harbor City + Cascade Falls, got {signals}.");
+            Assert(docks >= 60, $"Expected >=60 unique dock bays across region, got {docks}.");
+            Assert(stops >= 5, $"Expected >=5 regional diesel truck stops, got {stops}.");
+
+            var center = new WorldSectorCoord(6, 6);
+            Assert(RegionalCorridorMap.GetActiveSectorsAround(center, 1).Count == 9, "Android radius=1 ring should stream 3x3 (9) sectors.");
+            Assert(RegionalCorridorMap.GetActiveSectorsAround(center, 2).Count == 25, "Steam PC radius=2 ring should stream 5x5 (25) sectors.");
+        }
+
+        private static void TestPlatformProfiles()
+        {
+            PlatformQualityProfile android = PlatformQualityProfile.GetProfile(TargetPlatformTier.AndroidTabletFlagship);
+            PlatformQualityProfile steam = PlatformQualityProfile.GetProfile(TargetPlatformTier.SteamPcUltra);
+
+            Assert(steam.ActiveSectorLoadRadius > android.ActiveSectorLoadRadius, "Steam PC should stream wider sector radius.");
+            Assert(steam.MaxSimultaneousAiTraffic > android.MaxSimultaneousAiTraffic * 2, "Steam PC should allow much denser traffic.");
+            Assert(steam.SupportsExternalSteeringWheelSdk && !android.SupportsExternalSteeringWheelSdk, "Steam PC profile enables wheel SDK.");
+        }
+
+        private static void TestCompanyHqYard()
+        {
+            var hq = new CompanyHqYardState(tractorStallCount: 6, trailerDropStallCount: 4);
+            Assert(hq.TryParkFleetTruckInOpenStall("RIG-001", out int stall1) && stall1 == 1, "First truck parks in Stall 1.");
+            Assert(hq.TryParkFleetTruckInOpenStall("RIG-002", out int stall2) && stall2 == 2, "Second truck parks in Stall 2.");
+
+            hq.EnterCustomizationShopBay("RIG-001");
+            Assert(hq.ActiveShopBayFleetId == "RIG-001", "RIG-001 should occupy Shop Bay 1.");
+            hq.ExitCustomizationShopBay();
+            Assert(string.IsNullOrEmpty(hq.ActiveShopBayFleetId), "Shop Bay 1 should clear on exit.");
+
+            hq.ReleaseStallForTruck("RIG-001");
+            Assert(hq.TryParkFleetTruckInOpenStall("RIG-003", out int reused) && reused == 1, "Released Stall 1 should be reused.");
         }
 
         private static void Run(string name, Action test)
