@@ -9,10 +9,11 @@ using AmericanDiesel.Runtime.Gameplay;
 namespace AmericanDiesel.Runtime.UI
 {
     /// <summary>
-    /// Responsive 16:10 Android Tablet landscape HUD for Phase 1 vertical slice.
-    /// Features touch steering wheel/buttons, gas & brake pedals, D/N/R/L shifter,
-    /// DIFF/AWD/JAKE/SPIKE/CHAINS/WIPERS toggles, live diesel fuel pumping at truck stops,
-    /// brake-fade & jackknife warnings, camera/weather/rig/contract switchers, and optional PiP mirrors.
+    /// Full Phase 2 Android Tablet 16:10 Landscape HUD for American Diesel.
+    /// Features per-transmission shifting (DT12 Automated + Gear Hold vs. Eaton 10/13/18-speed +/-),
+    /// 3-stage Jake Brake, Air Brake PSI + Low-Air/Spring-Brake warnings, physical 5th-wheel
+    /// COUPLE/UNCOUPLE button, precision backing steer-angle & kingpin-angle bar, live 3D dock alignment
+    /// guidance, 6-zone damage & curb-hit callouts, diesel pump button, live mirrors, and Photo Studio UI.
     /// </summary>
     public class TabletHudController : MonoBehaviour
     {
@@ -25,6 +26,7 @@ namespace AmericanDiesel.Runtime.UI
         [SerializeField] private JobSessionController jobSession;
         [SerializeField] private PhotoModeStudioController photoStudio;
         [SerializeField] private AmericanDiesel.Runtime.Audio.DieselEngineAudioController dieselAudio;
+        [SerializeField] private TruckDamageController damageController;
 
         private readonly DownhillStabilitySimulation _downhillSim = new DownhillStabilitySimulation();
         private DownhillStabilityOutput _downhillTelemetry;
@@ -36,10 +38,12 @@ namespace AmericanDiesel.Runtime.UI
         private bool _uiAirHorn;
         private bool _showPipMirrors = true;
         private bool _isPumpingFuel;
+        private float _currentKingpinAngleDeg;
 
         private GUIStyle _panelStyle;
         private GUIStyle _buttonStyle;
         private GUIStyle _activeButtonStyle;
+        private GUIStyle _greenButtonStyle;
         private GUIStyle _warnButtonStyle;
         private GUIStyle _labelStyle;
         private GUIStyle _bigReadoutStyle;
@@ -53,7 +57,8 @@ namespace AmericanDiesel.Runtime.UI
             TruckCameraRig targetCamRig,
             JobSessionController targetJobs,
             PhotoModeStudioController targetPhotoStudio = null,
-            AmericanDiesel.Runtime.Audio.DieselEngineAudioController targetDieselAudio = null)
+            AmericanDiesel.Runtime.Audio.DieselEngineAudioController targetDieselAudio = null,
+            TruckDamageController targetDamage = null)
         {
             truck = targetTruck;
             trailer = targetTrailer;
@@ -64,13 +69,13 @@ namespace AmericanDiesel.Runtime.UI
             jobSession = targetJobs;
             photoStudio = targetPhotoStudio;
             dieselAudio = targetDieselAudio;
+            damageController = targetDamage != null ? targetDamage : (targetTruck != null ? targetTruck.GetComponent<TruckDamageController>() : null);
         }
 
         private void FixedUpdate()
         {
             if (truck == null) return;
 
-            // Compute live downhill grade, gross combination weight, and trailer articulation angle
             float gradeSin = Mathf.Sin(-truck.transform.eulerAngles.x * Mathf.Deg2Rad);
             float gcwKg = truck.Body != null ? truck.Body.mass : 9500f;
             float kingpinDeg = 0f;
@@ -81,6 +86,7 @@ namespace AmericanDiesel.Runtime.UI
                 if (trb != null) gcwKg += trb.mass;
                 kingpinDeg = Vector3.SignedAngle(truck.transform.forward, trailer.transform.forward, Vector3.up);
             }
+            _currentKingpinAngleDeg = kingpinDeg;
 
             var stabilityInput = new DownhillStabilityInput
             {
@@ -95,7 +101,6 @@ namespace AmericanDiesel.Runtime.UI
             };
             _downhillTelemetry = _downhillSim.Step(stabilityInput, Time.fixedDeltaTime);
 
-            // Apply Trailer Trolley/Spike Brake straightening drag directly to trailer rear when pulled
             if (_downhillTelemetry.TrailerStabilizingDragN > 10f && trailer != null && trailer.IsAttached)
             {
                 Rigidbody trb = trailer.GetComponent<Rigidbody>();
@@ -108,29 +113,18 @@ namespace AmericanDiesel.Runtime.UI
 
         private void Update()
         {
-            if (inputManager != null)
-            {
-                inputManager.SetTouchInputs(_uiSteer, _uiThrottle, _uiBrake, _uiTrolleySpike);
-            }
-            if (dieselAudio != null)
-            {
-                dieselAudio.SetAirHornHeld(_uiAirHorn);
-            }
+            if (inputManager != null) inputManager.SetTouchInputs(_uiSteer, _uiThrottle, _uiBrake, _uiTrolleySpike);
+            if (dieselAudio != null) dieselAudio.SetAirHornHeld(_uiAirHorn);
 
-            // Pump diesel smoothly while FUEL button is held at a truck stop
             if (_isPumpingFuel && FuelStationZone.ActiveStation != null && FuelStationZone.ActiveStation.IsTruckReadyToFuel)
             {
-                if (FuelStationZone.ActiveStation.PumpFuelStep(jobSession, Time.deltaTime, out float liters, out int cost))
+                if (FuelStationZone.ActiveStation.PumpFuelStep(jobSession, Time.deltaTime, out float liters, out int cost) && cost > 0)
                 {
-                    if (jobSession != null && cost > 0)
-                    {
-                        jobSession.ShowToast($"Pumping Diesel at {FuelStationZone.ActiveStation.StationName}...", 0.5f);
-                    }
+                    jobSession?.ShowToast($"Pumping Diesel at {FuelStationZone.ActiveStation.StationName}...", 0.5f);
                 }
             }
 
-            // Reset momentary touch pedal states each frame (OnGUI sets them while pressed)
-            _uiSteer = Mathf.MoveTowards(_uiSteer, 0f, Time.deltaTime * 4f);
+            _uiSteer = Mathf.MoveTowards(_uiSteer, 0f, Time.deltaTime * 4.5f);
             _uiThrottle = 0f;
             _uiBrake = 0f;
             _uiTrolleySpike = false;
@@ -153,14 +147,12 @@ namespace AmericanDiesel.Runtime.UI
             float h = Screen.height;
             float scale = Mathf.Clamp(w / 1280f, 0.75f, 1.5f);
 
-            // Top Slim Tablet Telemetry & Job Strip
             DrawTopBar(w, scale);
 
-            // Optional PiP Side Mirrors when driving outside or wanting wide tablet mirrors
             if (_showPipMirrors && mirrorRig != null && mirrorRig.LeftMirrorTexture != null && mirrorRig.RightMirrorTexture != null)
             {
-                float mw = 130f * scale;
-                float mh = 210f * scale;
+                float mw = 128f * scale;
+                float mh = 205f * scale;
                 GUI.Box(new Rect(14f, 84f * scale, mw + 8f, mh + 24f), "L MIRROR", _panelStyle);
                 GUI.DrawTexture(new Rect(18f, 104f * scale, mw, mh), mirrorRig.LeftMirrorTexture, ScaleMode.StretchToFill);
 
@@ -168,26 +160,10 @@ namespace AmericanDiesel.Runtime.UI
                 GUI.DrawTexture(new Rect(w - mw - 18f, 104f * scale, mw, mh), mirrorRig.RightMirrorTexture, ScaleMode.StretchToFill);
             }
 
-            // Bottom-Left: Steering + Vocational Assist Cluster
             DrawLeftTabletControls(h, scale);
-
-            // Bottom-Right: Pedals + Shifter + Jake + Trailer Trolley Spike Brake
             DrawRightTabletControls(w, h, scale);
-
-            // Active Fuel Station Pull-In Prompt
-            if (FuelStationZone.ActiveStation != null && FuelStationZone.ActiveStation.IsTruckReadyToFuel)
-            {
-                float fw = 320f * scale;
-                float fh = 64f * scale;
-                if (GUI.RepeatButton(new Rect((w - fw) * 0.5f, h - 135f * scale, fw, fh),
-                    $"HOLD TO PUMP DIESEL (${FuelStationZone.ActiveStation.DieselPricePerGallon:0.00}/gal)", _activeButtonStyle))
-                {
-                    _isPumpingFuel = true;
-                }
-            }
-
-            // Center Warnings (Brake Fade, Jackknife Risk, Low Clearance Bottom-Out, Low Fuel)
-            DrawSafetyWarnings(w, scale);
+            DrawBackingAndCouplingPrompts(w, h, scale);
+            DrawSafetyAndDamageAlerts(w, scale);
         }
 
         private void DrawTopBar(float w, float scale)
@@ -197,7 +173,9 @@ namespace AmericanDiesel.Runtime.UI
 
             DrivetrainOutput t = truck.Telemetry;
             string dutyTag = truck.BuildConfig.DutyClass == TruckDutyClass.SevereVocational ? "VOCATIONAL" : "HIGHWAY";
-            string rigName = truck.BuildConfig.PresetName;
+            string transTag = truck.BuildConfig.Transmission == TransmissionType.DetroitDT12Automated ? "DT12 AUTO" :
+                              truck.BuildConfig.Transmission == TransmissionType.Eaton18SpeedHeavyManual ? "EATON 18-SPD" :
+                              truck.BuildConfig.Transmission == TransmissionType.Eaton13SpeedManual ? "EATON 13-SPD" : "EATON 10-SPD";
             string surfaceName = truck.DominantSurface.ToString().ToUpperInvariant();
             string weatherName = WeatherManager.Instance != null ? WeatherManager.Instance.CurrentWeather.ToString() : "Clear";
 
@@ -205,41 +183,36 @@ namespace AmericanDiesel.Runtime.UI
             if (jobSession != null && jobSession.ActiveContract != null)
             {
                 float dist = jobSession.GetDistanceToDeliveryMeters();
-                jobLine = $"{jobSession.ActiveContract.Title} | {dist:0}m to {jobSession.ActiveContract.DeliveryZone}";
+                string dockName = jobSession.ActiveDockBay != null ? jobSession.ActiveDockBay.DepotName : jobSession.ActiveContract.DeliveryZone;
+                jobLine = $"{jobSession.ActiveContract.Title} -> {dockName} ({dist:0}m)";
             }
 
             int cash = jobSession != null && jobSession.Economy != null ? jobSession.Economy.PlayerCash : 0;
             float fuelPct = truck.FuelNormalized * 100f;
+            float dmgPct = damageController != null ? damageController.OverallTractorDamage * 100f : 0f;
 
-            GUI.Label(new Rect(22f, 14f, w * 0.52f, 26f * scale),
-                $"[{dutyTag}] {rigName}  |  ${cash:N0}  |  Fuel: {fuelPct:0}%  |  Surface: {surfaceName} (Grip {truck.CurrentSurfaceStats.ForwardGrip:0.00})",
+            GUI.Label(new Rect(20f, 12f, w * 0.56f, 26f * scale),
+                $"[{dutyTag} | {transTag}] {truck.BuildConfig.PresetName}  |  ${cash:N0}  |  Fuel {fuelPct:0}%  |  Air {t.AirPressurePsi:0} PSI  |  Dmg {dmgPct:0}%",
                 _labelStyle);
-            GUI.Label(new Rect(22f, 38f * scale, w * 0.56f, 24f * scale),
-                $"Job: {jobLine}  |  Weather: {weatherName}",
+            GUI.Label(new Rect(20f, 38f * scale, w * 0.58f, 24f * scale),
+                $"{jobLine}  |  {surfaceName} (Grip {truck.CurrentSurfaceStats.ForwardGrip:0.00})  |  {weatherName}",
                 _labelStyle);
 
-            // Top-right quick tablet action buttons
-            float btnW = 104f * scale;
+            float btnW = 96f * scale;
             float btnH = 44f * scale;
-            float x = w - 20f;
+            float x = w - 18f;
 
             x -= btnW;
-            if (GUI.Button(new Rect(x, 18f, btnW, btnH), $"CAM: {GetShortCamName()}", _buttonStyle))
-            {
-                cameraRig?.CycleCameraMode();
-            }
+            if (GUI.Button(new Rect(x, 18f, btnW, btnH), $"CAM: {GetShortCamName()}", _buttonStyle)) cameraRig?.CycleCameraMode();
 
             x -= btnW + 6f;
-            if (GUI.Button(new Rect(x, 18f, btnW, btnH), _showPipMirrors ? "MIRROR: ON" : "MIRROR: OFF", _showPipMirrors ? _activeButtonStyle : _buttonStyle))
+            if (GUI.Button(new Rect(x, 18f, btnW, btnH), _showPipMirrors ? "MIRROR ON" : "MIRROR OFF", _showPipMirrors ? _activeButtonStyle : _buttonStyle))
             {
                 _showPipMirrors = !_showPipMirrors;
             }
 
             x -= btnW + 6f;
-            if (GUI.Button(new Rect(x, 18f, btnW, btnH), "WEATHER", _buttonStyle))
-            {
-                WeatherManager.Instance?.CycleWeather();
-            }
+            if (GUI.Button(new Rect(x, 18f, btnW, btnH), "WEATHER", _buttonStyle)) WeatherManager.Instance?.CycleWeather();
 
             x -= btnW + 6f;
             if (GUI.Button(new Rect(x, 18f, btnW, btnH), "NEXT RIG", _buttonStyle))
@@ -247,24 +220,16 @@ namespace AmericanDiesel.Runtime.UI
                 if (assembler != null)
                 {
                     TruckBuildConfig next = assembler.CyclePreset(truck);
-                    jobSession?.ShowToast($"Rig Loaded: {next.PresetName} ({next.DutyClass})");
-                    if (jobSession != null && jobSession.ActiveContract != null)
-                    {
-                        jobSession.StartContractByIndex(0);
-                    }
+                    jobSession?.ShowToast($"Rig: {next.PresetName} ({next.Transmission})");
                 }
             }
 
             x -= btnW + 6f;
-            if (GUI.Button(new Rect(x, 18f, btnW, btnH), "NEXT LOAD", _buttonStyle))
-            {
-                jobSession?.CycleContract();
-            }
+            if (GUI.Button(new Rect(x, 18f, btnW, btnH), "NEXT LOAD", _buttonStyle)) jobSession?.CycleContract();
 
-            // Toast notification banner
             if (jobSession != null && !string.IsNullOrEmpty(jobSession.StatusToast))
             {
-                GUI.Box(new Rect(w * 0.25f, barH + 14f, w * 0.50f, 34f * scale), jobSession.StatusToast, _activeButtonStyle);
+                GUI.Box(new Rect(w * 0.24f, barH + 14f, w * 0.52f, 34f * scale), jobSession.StatusToast, _greenButtonStyle);
             }
         }
 
@@ -274,140 +239,209 @@ namespace AmericanDiesel.Runtime.UI
             float btnSize = 96f * scale;
             float y = h - btnSize - pad;
 
-            // Left / Right Steering Controls (works cleanly on tablet multi-touch)
-            if (GUI.RepeatButton(new Rect(pad, y, btnSize, btnSize), "◀ STEER", _buttonStyle))
-            {
-                _uiSteer = -1f;
-            }
-            if (GUI.RepeatButton(new Rect(pad + btnSize + 10f, y, btnSize, btnSize), "STEER ▶", _buttonStyle))
-            {
-                _uiSteer = 1f;
-            }
+            if (GUI.RepeatButton(new Rect(pad, y, btnSize, btnSize), "◀ STEER", _buttonStyle)) _uiSteer = -1f;
+            if (GUI.RepeatButton(new Rect(pad + btnSize + 10f, y, btnSize, btnSize), "STEER ▶", _buttonStyle)) _uiSteer = 1f;
 
-            // Vocational & Cab Utility Row right above steering
-            float utilW = 78f * scale;
+            float utilW = 74f * scale;
             float utilH = 44f * scale;
             float uy = y - utilH - 10f;
             float ux = pad;
 
-            if (GUI.Button(new Rect(ux, uy, utilW, utilH), "DIFF", truck.DiffLockEngaged ? _activeButtonStyle : _buttonStyle))
-            {
-                truck.ToggleDiffLock();
-            }
+            if (GUI.Button(new Rect(ux, uy, utilW, utilH), "DIFF", truck.DiffLockEngaged ? _activeButtonStyle : _buttonStyle)) truck.ToggleDiffLock();
             ux += utilW + 6f;
 
             if (truck.BuildConfig.SupportsAwd6x6)
             {
-                if (GUI.Button(new Rect(ux, uy, utilW, utilH), "AWD 6x6", truck.Awd6x6Engaged ? _activeButtonStyle : _buttonStyle))
-                {
-                    truck.ToggleAwd6x6();
-                }
+                if (GUI.Button(new Rect(ux, uy, utilW, utilH), "AWD 6x6", truck.Awd6x6Engaged ? _activeButtonStyle : _buttonStyle)) truck.ToggleAwd6x6();
                 ux += utilW + 6f;
             }
 
             if (truck.BuildConfig.DutyClass == TruckDutyClass.SevereVocational)
             {
-                if (GUI.Button(new Rect(ux, uy, utilW, utilH), "CHAINS", truck.TireChainsActive ? _activeButtonStyle : _buttonStyle))
-                {
-                    truck.ToggleTireChains();
-                }
+                if (GUI.Button(new Rect(ux, uy, utilW, utilH), "CHAINS", truck.TireChainsActive ? _activeButtonStyle : _buttonStyle)) truck.ToggleTireChains();
                 ux += utilW + 6f;
             }
 
-            if (GUI.Button(new Rect(ux, uy, utilW, utilH), "WIPER", truck.WipersOn ? _activeButtonStyle : _buttonStyle))
-            {
-                truck.ToggleWipers();
-            }
+            if (GUI.Button(new Rect(ux, uy, utilW, utilH), "WIPER", truck.WipersOn ? _activeButtonStyle : _buttonStyle)) truck.ToggleWipers();
             ux += utilW + 6f;
 
-            if (GUI.Button(new Rect(ux, uy, utilW, utilH), "LIGHTS", truck.HeadlightsOn ? _activeButtonStyle : _buttonStyle))
-            {
-                truck.ToggleHeadlights();
-            }
+            if (GUI.Button(new Rect(ux, uy, utilW, utilH), "LIGHTS", truck.HeadlightsOn ? _activeButtonStyle : _buttonStyle)) truck.ToggleHeadlights();
             ux += utilW + 6f;
 
-            if (GUI.RepeatButton(new Rect(ux, uy, utilW, utilH), "HORN", _uiAirHorn ? _activeButtonStyle : _buttonStyle))
-            {
-                _uiAirHorn = true;
-            }
+            if (GUI.RepeatButton(new Rect(ux, uy, utilW, utilH), "HORN", _uiAirHorn ? _activeButtonStyle : _buttonStyle)) _uiAirHorn = true;
         }
 
         private void DrawRightTabletControls(float w, float h, float scale)
         {
             float pad = 16f;
-            float pedalW = 86f * scale;
-            float pedalH = 126f * scale;
+            float pedalW = 84f * scale;
+            float pedalH = 122f * scale;
             float py = h - pedalH - pad;
 
-            // Gas & Brake Pedals
-            if (GUI.RepeatButton(new Rect(w - pedalW - pad, py, pedalW, pedalH), "GAS", _activeButtonStyle))
-            {
-                _uiThrottle = 1f;
-            }
-            if (GUI.RepeatButton(new Rect(w - (pedalW * 2f) - pad - 10f, py, pedalW, pedalH), "BRAKE", _warnButtonStyle))
-            {
-                _uiBrake = 1f;
-            }
+            if (GUI.RepeatButton(new Rect(w - pedalW - pad, py, pedalW, pedalH), "GAS", _activeButtonStyle)) _uiThrottle = 1f;
+            if (GUI.RepeatButton(new Rect(w - (pedalW * 2f) - pad - 10f, py, pedalW, pedalH), "BRAKE", _warnButtonStyle)) _uiBrake = 1f;
 
-            // Shifter & Engine Brake + Trailer Trolley Spike Brake Cluster
-            float ctrlW = 74f * scale;
+            // Shifter & Engine Controls Row (PARK, JAKE 0-3, SPIKE, + / - Shift, HOLD / R)
+            float ctrlW = 72f * scale;
             float ctrlH = 44f * scale;
             float cy = py - ctrlH - 10f;
             float cx = w - pad - ctrlW;
 
-            if (GUI.Button(new Rect(cx, cy, ctrlW, ctrlH), "PARK", truck.ParkingBrake ? _warnButtonStyle : _buttonStyle))
-            {
-                truck.ToggleParkingBrake();
-            }
+            if (GUI.Button(new Rect(cx, cy, ctrlW, ctrlH), "PARK", truck.ParkingBrake ? _warnButtonStyle : _buttonStyle)) truck.ToggleParkingBrake();
             cx -= ctrlW + 6f;
 
-            if (GUI.Button(new Rect(cx, cy, ctrlW, ctrlH), "JAKE", truck.JakeBrakeEnabled ? _activeButtonStyle : _buttonStyle))
+            string jakeLbl = truck.JakeBrakeStage == 0 ? "JAKE OFF" : $"JAKE {truck.JakeBrakeStage}";
+            if (GUI.Button(new Rect(cx, cy, ctrlW + 10f, ctrlH), jakeLbl, truck.JakeBrakeStage > 0 ? _activeButtonStyle : _buttonStyle))
             {
-                truck.ToggleJakeBrake();
+                truck.CycleJakeBrakeStage();
             }
+            cx -= ctrlW + 16f;
+
+            if (GUI.RepeatButton(new Rect(cx, cy, ctrlW, ctrlH), "SPIKE", _uiTrolleySpike ? _activeButtonStyle : _buttonStyle)) _uiTrolleySpike = true;
             cx -= ctrlW + 6f;
 
-            if (GUI.RepeatButton(new Rect(cx, cy, ctrlW + 10f, ctrlH), "SPIKE", _uiTrolleySpike ? _activeButtonStyle : _buttonStyle))
-            {
-                _uiTrolleySpike = true;
-            }
-            cx -= ctrlW + 14f;
+            // Per-Transmission Shifting: + / - for Eaton 10/13/18-speed manuals (or Gear Hold override on DT12)
+            if (GUI.Button(new Rect(cx, cy, 46f * scale, ctrlH), "+", _buttonStyle)) truck.ShiftManualGear(+1);
+            cx -= 50f * scale;
 
-            // Drive mode pill (D / L / R)
-            string modeLabel = truck.CurrentDriveMode == DriveMode.LowRangeCrawler ? "GEAR: L" :
-                               truck.CurrentDriveMode == DriveMode.Reverse ? "GEAR: R" : "GEAR: D";
-            if (GUI.Button(new Rect(cx, cy, ctrlW + 10f, ctrlH), modeLabel, _activeButtonStyle))
+            if (GUI.Button(new Rect(cx, cy, 46f * scale, ctrlH), "-", _buttonStyle)) truck.ShiftManualGear(-1);
+            cx -= ctrlW + 10f;
+
+            if (truck.IsAutomatedTransmission)
             {
-                if (truck.CurrentDriveMode == DriveMode.DriveAuto) truck.SetDriveMode(DriveMode.LowRangeCrawler);
-                else if (truck.CurrentDriveMode == DriveMode.LowRangeCrawler) truck.SetDriveMode(DriveMode.Reverse);
-                else truck.SetDriveMode(DriveMode.DriveAuto);
+                string holdLbl = truck.GearHoldEnabled ? "HOLD ON" : "AUTO";
+                if (GUI.Button(new Rect(cx, cy, ctrlW, ctrlH), holdLbl, truck.GearHoldEnabled ? _activeButtonStyle : _buttonStyle))
+                {
+                    if (truck.CurrentDriveMode == DriveMode.SequentialManual) truck.SetDriveMode(DriveMode.DriveAuto);
+                    else truck.ToggleGearHold();
+                }
+                cx -= ctrlW + 6f;
             }
 
-            // Digital Speed / RPM / Gear / Brake Temp Gauge Readout
-            float boxW = 240f * scale;
-            float boxH = 74f * scale;
+            if (GUI.Button(new Rect(cx, cy, 52f * scale, ctrlH), "REV", truck.CurrentDriveMode == DriveMode.Reverse ? _activeButtonStyle : _buttonStyle))
+            {
+                if (truck.CurrentDriveMode == DriveMode.Reverse)
+                {
+                    truck.SetDriveMode(truck.IsAutomatedTransmission ? DriveMode.DriveAuto : DriveMode.SequentialManual);
+                }
+                else
+                {
+                    truck.SetDriveMode(DriveMode.Reverse);
+                }
+            }
+
+            // Center Bottom Gauge Cluster (Speed, Gear + Governed Cap, RPM, Air PSI, Steer & Kingpin Angle)
+            float boxW = 320f * scale;
+            float boxH = 92f * scale;
             float bx = (w - boxW) * 0.5f;
             float by = h - boxH - pad;
             DrivetrainOutput t = truck.Telemetry;
-            string gearText = t.CurrentGear < 0 ? "R" : (t.CurrentGear == 0 ? "N" : (t.IsLowRangeActive ? $"L{t.CurrentGear}" : $"D{t.CurrentGear}"));
+            string gearLbl = string.IsNullOrEmpty(t.GearLabel) ? "N" : t.GearLabel;
+            string govTag = t.IsGovernorLimiting ? " [GOV]" : string.Empty;
 
             GUI.Box(new Rect(bx, by, boxW, boxH), string.Empty, _panelStyle);
-            GUI.Label(new Rect(bx + 10f, by + 6f, boxW - 20f, 34f * scale),
-                $"{t.SpeedMph:0} MPH   |   {gearText}", _bigReadoutStyle);
-            GUI.Label(new Rect(bx + 10f, by + 40f * scale, boxW - 20f, 24f * scale),
-                $"RPM: {t.EngineRpm:0}   |   Brakes: {_downhillTelemetry.BrakeTemperatureNormalized * 100f:0}%", _labelStyle);
+            GUI.Label(new Rect(bx + 10f, by + 4f, boxW - 20f, 32f * scale),
+                $"{t.SpeedMph:0} MPH  |  GEAR {gearLbl}{govTag} (Max {t.GearMaxGovernedSpeedMph:0})",
+                _bigReadoutStyle);
+            GUI.Label(new Rect(bx + 10f, by + 38f * scale, boxW - 20f, 22f * scale),
+                $"RPM {t.EngineRpm:0}  |  Air {t.AirPressurePsi:0} PSI  |  Brakes {_downhillTelemetry.BrakeTemperatureNormalized * 100f:0}%",
+                _labelStyle);
+            GUI.Label(new Rect(bx + 10f, by + 62f * scale, boxW - 20f, 22f * scale),
+                $"Steer: {truck.CurrentSteerAngleDegrees:+0;-0;0}°  |  Trailer Angle: {_currentKingpinAngleDeg:+0;-0;0}°",
+                _labelStyle);
         }
 
-        private void DrawSafetyWarnings(float w, float scale)
+        private void DrawBackingAndCouplingPrompts(float w, float h, float scale)
+        {
+            float promptY = h - 160f * scale;
+
+            // Live 3D Dock Alignment Guidance when approaching or backing into a loading bay
+            if (jobSession != null && jobSession.ActiveDockAlignment.State != DockAlignmentState.NotInDockArea &&
+                !string.IsNullOrEmpty(jobSession.ActiveDockAlignment.GuidancePrompt))
+            {
+                bool ready = jobSession.ActiveDockAlignment.State == DockAlignmentState.ReadyToSetParkingBrake ||
+                             jobSession.ActiveDockAlignment.State == DockAlignmentState.DockedComplete;
+                float gw = 460f * scale;
+                GUI.Box(new Rect((w - gw) * 0.5f, promptY, gw, 38f * scale),
+                    jobSession.ActiveDockAlignment.GuidancePrompt,
+                    ready ? _greenButtonStyle : _activeButtonStyle);
+                promptY -= 46f * scale;
+            }
+
+            // Physical 5th-Wheel Trailer Coupling / Uncoupling Button
+            if (trailer != null && truck.Telemetry.SpeedMph < 2.2f)
+            {
+                if (trailer.IsAttached && truck.ParkingBrake)
+                {
+                    if (GUI.Button(new Rect((w - 220f * scale) * 0.5f, promptY, 220f * scale, 40f * scale), "UNCOUPLE 5TH WHEEL", _buttonStyle))
+                    {
+                        trailer.Detach();
+                        jobSession?.ShowToast("Landing gear dropped & 5th wheel uncoupled.");
+                    }
+                    promptY -= 46f * scale;
+                }
+                else if (!trailer.IsAttached && trailer.CanPhysicallyCouple(truck, out _))
+                {
+                    if (GUI.Button(new Rect((w - 260f * scale) * 0.5f, promptY, 260f * scale, 44f * scale), "COUPLE KINGPIN & AIR LINES", _greenButtonStyle))
+                    {
+                        if (trailer.TryPhysicalCouple(truck))
+                        {
+                            jobSession?.ShowToast("Kingpin locked, air lines connected, landing gear raised!");
+                        }
+                    }
+                    promptY -= 50f * scale;
+                }
+            }
+
+            // Pull-in Diesel Truck Stop Fueling Button + Quick Repair
+            if (FuelStationZone.ActiveStation != null && FuelStationZone.ActiveStation.IsTruckReadyToFuel)
+            {
+                float fw = 300f * scale;
+                if (GUI.RepeatButton(new Rect((w - fw) * 0.5f, promptY, fw, 46f * scale),
+                    $"HOLD TO PUMP DIESEL (${FuelStationZone.ActiveStation.DieselPricePerGallon:0.00}/gal)", _activeButtonStyle))
+                {
+                    _isPumpingFuel = true;
+                }
+
+                if (damageController != null && damageController.OverallTractorDamage > 0.01f)
+                {
+                    int repairCost = damageController.Simulation.EstimateRepairCostUsd();
+                    if (GUI.Button(new Rect((w + fw) * 0.5f + 10f, promptY, 170f * scale, 46f * scale), $"REPAIR (${repairCost:N0})", _greenButtonStyle))
+                    {
+                        if (jobSession != null && jobSession.Economy != null && jobSession.Economy.TrySpendCash(repairCost))
+                        {
+                            damageController.RepairTruckAndTrailer();
+                        }
+                    }
+                }
+            }
+        }
+
+        private void DrawSafetyAndDamageAlerts(float w, float scale)
         {
             float y = 114f * scale;
-            float warnW = 360f * scale;
+            float warnW = 420f * scale;
             float warnH = 30f * scale;
             float x = (w - warnW) * 0.5f;
 
+            if (damageController != null && !string.IsNullOrEmpty(damageController.ActiveDamageCallout))
+            {
+                GUI.Box(new Rect(x, y, warnW, warnH), damageController.ActiveDamageCallout, _warnButtonStyle);
+                y += warnH + 6f;
+            }
+            if (truck.Telemetry.AreSpringBrakesLocked)
+            {
+                GUI.Box(new Rect(x, y, warnW, warnH), "SPRING BRAKES LOCKED! REBUILD AIR ABOVE 65 PSI", _warnButtonStyle);
+                y += warnH + 6f;
+            }
+            else if (truck.Telemetry.IsLowAirWarning)
+            {
+                GUI.Box(new Rect(x, y, warnW, warnH), $"LOW AIR PRESSURE BUZZER! ({truck.Telemetry.AirPressurePsi:0} PSI)", _warnButtonStyle);
+                y += warnH + 6f;
+            }
             if (_downhillTelemetry.IsBrakeFadeWarning)
             {
-                GUI.Box(new Rect(x, y, warnW, warnH), "BRAKE OVERHEAT! USE JAKE BRAKE & LOW GEAR", _warnButtonStyle);
+                GUI.Box(new Rect(x, y, warnW, warnH), "BRAKE OVERHEAT! USE JAKE BRAKE & HOLD LOW GEAR", _warnButtonStyle);
                 y += warnH + 6f;
             }
             if (_downhillTelemetry.IsJackknifeWarning)
@@ -417,7 +451,7 @@ namespace AmericanDiesel.Runtime.UI
             }
             if (truck.CurrentSurfaceStats.IsBottomingOut)
             {
-                GUI.Box(new Rect(x, y, warnW, warnH), "LOW CLEARANCE! SHOW RIG BOTTOMING OUT IN MUD", _warnButtonStyle);
+                GUI.Box(new Rect(x, y, warnW, warnH), "LOW CLEARANCE! RIG SCRAPING IN MUD", _warnButtonStyle);
                 y += warnH + 6f;
             }
             if (truck.IsLowFuel)
@@ -455,26 +489,16 @@ namespace AmericanDiesel.Runtime.UI
                     photoStudio.SetStudioParameters(newElev, newAzim, newFov);
                 }
 
-                if (GUI.Button(new Rect(32f, h - panelH + 170f, 155f, 40f), "BAKE CHROME", _buttonStyle))
-                {
-                    photoStudio.RefreshHeroChromeReflection();
-                }
-
+                if (GUI.Button(new Rect(32f, h - panelH + 170f, 155f, 40f), "BAKE CHROME", _buttonStyle)) photoStudio.RefreshHeroChromeReflection();
                 if (GUI.Button(new Rect(197f, h - panelH + 170f, 155f, 40f), "SAVE 2X HD PHOTO", _activeButtonStyle))
                 {
                     string saved = photoStudio.CaptureHdScreenshot();
                     jobSession?.ShowToast($"Saved HD Photo: {saved}", 4f);
                 }
-
                 if (GUI.Button(new Rect(32f, h - panelH + 216f, 155f, 34f), "NEXT RIG", _buttonStyle))
                 {
-                    if (assembler != null)
-                    {
-                        assembler.CyclePreset(truck);
-                        photoStudio.RefreshHeroChromeReflection();
-                    }
+                    if (assembler != null) { assembler.CyclePreset(truck); photoStudio.RefreshHeroChromeReflection(); }
                 }
-
                 if (GUI.Button(new Rect(197f, h - panelH + 216f, 155f, 34f), "WEATHER / SHEEN", _buttonStyle))
                 {
                     WeatherManager.Instance?.CycleWeather();
@@ -507,7 +531,7 @@ namespace AmericanDiesel.Runtime.UI
             if (_panelStyle != null) return;
 
             _panelStyle = new GUIStyle(GUI.skin.box);
-            _panelStyle.normal.background = MakeTex(new Color(0.06f, 0.08f, 0.11f, 0.80f));
+            _panelStyle.normal.background = MakeTex(new Color(0.06f, 0.08f, 0.11f, 0.82f));
             _panelStyle.normal.textColor = Color.white;
             _panelStyle.fontSize = 13;
 
@@ -521,16 +545,19 @@ namespace AmericanDiesel.Runtime.UI
             _activeButtonStyle = new GUIStyle(_buttonStyle);
             _activeButtonStyle.normal.background = MakeTex(new Color(0.84f, 0.45f, 0.08f, 0.95f));
 
+            _greenButtonStyle = new GUIStyle(_buttonStyle);
+            _greenButtonStyle.normal.background = MakeTex(new Color(0.12f, 0.62f, 0.26f, 0.95f));
+
             _warnButtonStyle = new GUIStyle(_buttonStyle);
             _warnButtonStyle.normal.background = MakeTex(new Color(0.76f, 0.12f, 0.14f, 0.95f));
 
             _labelStyle = new GUIStyle(GUI.skin.label);
             _labelStyle.normal.textColor = Color.white;
-            _labelStyle.fontSize = 14;
+            _labelStyle.fontSize = 13;
             _labelStyle.fontStyle = FontStyle.Bold;
 
             _bigReadoutStyle = new GUIStyle(_labelStyle);
-            _bigReadoutStyle.fontSize = 20;
+            _bigReadoutStyle.fontSize = 18;
             _bigReadoutStyle.alignment = TextAnchor.MiddleCenter;
         }
 

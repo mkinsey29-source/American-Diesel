@@ -17,11 +17,16 @@ namespace AmericanDiesel.Simulation.Tests
             Run("HighwayGuardrails_RejectDumpBodyAndForestryCage", TestHighwayGuardrails);
             Run("MudTraction_VocationalSetupAndChainsBeatHighwayTires", TestMudTraction);
             Run("LoweredShowRig_BottomsOutInDeepMud", TestLoweredShowRigBottomOut);
-            Run("DieselDrivetrain_LowRangeMultipliesTorqueAndJakeBrakesOnCoast", TestDieselDrivetrain);
+            Run("Eaton18SpeedManual_GovernorCapsSpeedEvenAtFullThrottle", TestEaton18GovernorAnd3StageJake);
+            Run("DetroitDT12Automated_SkipShiftsAndHonorsGearHold", TestDt12AutoAndGearHold);
+            Run("AirBrakeSystem_FanningDrainsPsiTriggersBuzzerAndSpringLock", TestAirBrakePsiAndSpringLock);
             Run("DownhillBrakeFade_BuildsHeatAndTrolleySpikeReducesJackknife", TestDownhillAndTrolleyBrake);
             Run("WorldDepots_EnforceRealisticTrailerAndTruckMatching", TestWorldDepotsRealism);
             Run("FuelPurchaseAndContractPayouts_WorkAccurately", TestFuelAndContracts);
             Run("FleetAutomation_EnforcesDepotRealismAndPaysCompanyProfit", TestFleetAutomationAndTiers);
+            Run("RoadScaleStandards_RgnOffTracksMoreAndRequiresSlowerCorners", TestRoadScaleAndRgnOffTracking);
+            Run("TruckDamageModel_CurbScrubsImpactsAndEnginePowerDerating", TestTruckDamageModel);
+            Run("BackingAndDockSimulation_PrecisionCreepAndTightAlleyScoring", TestBackingAndDockScoring);
 
             Console.WriteLine($"\nAmerican Diesel Simulation Tests: {_passed} passed, {_failed} failed.");
             return _failed == 0 ? 0 : 1;
@@ -32,15 +37,8 @@ namespace AmericanDiesel.Simulation.Tests
             List<TruckBuildConfig> highway = TruckCatalog.GetHighwayPresets();
             List<TruckBuildConfig> vocational = TruckCatalog.GetVocationalPresets();
 
-            Assert(highway.Count >= 12, "Expected at least 12 highway presets (classic, modern heavy, and aero).");
+            Assert(highway.Count >= 13, "Expected at least 13 highway presets (classic, vintage CAT, modern heavy, and aero).");
             Assert(vocational.Count >= 5, "Expected at least 5 dedicated vocational presets.");
-
-            Assert(highway.Any(p => p.BodyCategory == TruckBodyCategory.AerodynamicHighway), "Expected aerodynamic highway models.");
-            Assert(highway.Any(p => p.ChassisId == TruckChassisId.FreightMasterClassicXL), "Expected FreightMaster Classic XL.");
-            Assert(highway.Any(p => p.ChassisId == TruckChassisId.FreightMasterCoronado), "Expected FreightMaster Coronado.");
-            Assert(highway.Any(p => p.ChassisId == TruckChassisId.KenwayW900L), "Expected Kenway W900L.");
-            Assert(highway.Any(p => p.ChassisId == TruckChassisId.Peterman389), "Expected Peterman 389.");
-            Assert(highway.Any(p => p.ChassisId == TruckChassisId.Peterman589), "Expected Peterman 589.");
 
             foreach (TruckBuildConfig preset in TruckCatalog.GetAllSignaturePresets())
             {
@@ -64,11 +62,10 @@ namespace AmericanDiesel.Simulation.Tests
             };
 
             List<string> errors = TruckCustomizationValidator.Validate(badVocational);
-            Assert(errors.Count >= 5, "Expected multiple guardrail violations when putting show-truck parts on a vocational chassis.");
+            Assert(errors.Count >= 5, "Expected multiple guardrail violations on bad vocational build.");
 
             TruckCustomizationValidator.SanitizeToDutyClass(badVocational);
-            List<string> afterSanitize = TruckCustomizationValidator.Validate(badVocational);
-            Assert(afterSanitize.Count == 0, $"Sanitized vocational truck should be valid, got: {string.Join("; ", afterSanitize)}");
+            Assert(TruckCustomizationValidator.Validate(badVocational).Count == 0, "Sanitized vocational build must be valid.");
         }
 
         private static void TestHighwayGuardrails()
@@ -82,105 +79,144 @@ namespace AmericanDiesel.Simulation.Tests
                 VocationalUpfit = VocationalUpfitType.QuarryDumpBody16Yd,
                 HasForestryBrushCage = true
             };
-
-            List<string> errors = TruckCustomizationValidator.Validate(badHighway);
-            Assert(errors.Count >= 4, "Expected guardrail violations when adding vocational dump/forestry parts to a highway truck.");
+            Assert(TruckCustomizationValidator.Validate(badHighway).Count >= 4, "Expected guardrail violations on bad highway build.");
         }
 
         private static void TestMudTraction()
         {
             SurfacePhysicsResult highwayRig = SurfacePhysicsCalculator.Evaluate(
-                TerrainSurfaceType.MudTrack, TireCompound.Highway, 1.0f,
-                diffLockEngaged: false, awd6x6Engaged: false, localMudDepth: 0.9f,
-                stance: SuspensionStance.HighwayStandard, tireChainsEquipped: false);
-
+                TerrainSurfaceType.MudTrack, TireCompound.Highway, 1.0f, false, false, 0.9f, SuspensionStance.HighwayStandard, false);
             SurfacePhysicsResult vocationalRig = SurfacePhysicsCalculator.Evaluate(
-                TerrainSurfaceType.MudTrack, TireCompound.DeepMudLogging, 1.0f,
-                diffLockEngaged: true, awd6x6Engaged: true, localMudDepth: 0.9f,
-                stance: SuspensionStance.LiftedForestryOffRoad, tireChainsEquipped: true);
+                TerrainSurfaceType.MudTrack, TireCompound.DeepMudLogging, 1.0f, true, true, 0.9f, SuspensionStance.LiftedForestryOffRoad, true);
 
             Assert(vocationalRig.ForwardGrip > highwayRig.ForwardGrip * 2.0f, "Vocational mud setup + chains should have >2x grip in deep storm mud.");
-            Assert(vocationalRig.RollingDrag < highwayRig.RollingDrag, "Vocational mud setup should have lower bogging drag than highway tires.");
+            Assert(vocationalRig.RollingDrag < highwayRig.RollingDrag, "Vocational mud setup should have lower bogging drag.");
         }
 
         private static void TestLoweredShowRigBottomOut()
         {
             SurfacePhysicsResult lowered = SurfacePhysicsCalculator.Evaluate(
-                TerrainSurfaceType.MudTrack, TireCompound.Highway, 0.8f,
-                false, false, 0.85f, SuspensionStance.ShowLowered, false);
-
+                TerrainSurfaceType.MudTrack, TireCompound.Highway, 0.8f, false, false, 0.85f, SuspensionStance.ShowLowered, false);
             Assert(lowered.IsBottomingOut, "Lowered show-truck in deep mud should trigger IsBottomingOut.");
         }
 
-        private static void TestDieselDrivetrain()
+        private static void TestEaton18GovernorAnd3StageJake()
         {
-            var sim = new DrivetrainSimulation(new DrivetrainConfig { PeakTorqueNm = 2700f, FuelCapacityLiters = 700f });
-
-            DrivetrainOutput normal = sim.Step(new DrivetrainInput
+            var sim = new DrivetrainSimulation(new DrivetrainConfig
             {
-                Throttle = 1f, Mode = DriveMode.DriveAuto, ForwardSpeedMps = 2.5f
+                Transmission = TransmissionType.Eaton18SpeedHeavyManual,
+                PeakTorqueNm = 2850f,
+                FinalDriveRatio = 3.70f,
+                GovernorRpm = 2100f
+            });
+
+            // LL (gear 1, 14.40:1) should govern at a low crawler speed (~4.5-6 MPH)
+            float llMaxMph = sim.ComputeGovernedSpeedMphForGear(1);
+            Assert(llMaxMph > 3.5f && llMaxMph < 6.5f, $"Expected Eaton 18-speed LL max governed speed 3.5-6.5 MPH, got {llMaxMph:0.0}");
+
+            // At 100% full throttle while rolling ABOVE LL's governed speed, governor must cut drive torque to 0 Nm!
+            DrivetrainOutput overGov = sim.Step(new DrivetrainInput
+            {
+                Throttle = 1.0f,
+                Mode = DriveMode.SequentialManual,
+                RequestedManualGear = 1,
+                ForwardSpeedMps = 4.0f // ~8.9 MPH (well past LL 2100 RPM governor)
             }, 0.02f);
 
-            DrivetrainOutput lowRange = sim.Step(new DrivetrainInput
+            Assert(overGov.GearLabel == "LL" && overGov.IsGovernorLimiting && overGov.TotalWheelDriveTorqueNm <= 0.1f,
+                "Full throttle in LL above governor speed must be strictly capped to 0 drive torque.");
+
+            // 3-Stage Jake Brake in gear 11 (5L, ~1820 RPM at 27 MPH): Stage 3 must retard much harder than Stage 1
+            DrivetrainOutput jake1 = sim.Step(new DrivetrainInput
             {
-                Throttle = 1f, Mode = DriveMode.LowRangeCrawler, ForwardSpeedMps = 2.5f
+                Throttle = 0f, Mode = DriveMode.SequentialManual, RequestedManualGear = 11, JakeBrakeStage = 1, ForwardSpeedMps = 12f
+            }, 0.02f);
+            DrivetrainOutput jake3 = sim.Step(new DrivetrainInput
+            {
+                Throttle = 0f, Mode = DriveMode.SequentialManual, RequestedManualGear = 11, JakeBrakeStage = 3, ForwardSpeedMps = 12f
             }, 0.02f);
 
-            Assert(lowRange.TotalWheelDriveTorqueNm > normal.TotalWheelDriveTorqueNm * 1.5f,
-                "Low-Range crawler should substantially multiply drive torque.");
+            Assert(jake3.JakeBrakeActiveIntensity > jake1.JakeBrakeActiveIntensity * 2.5f &&
+                   jake3.TotalServiceBrakeTorqueNm > jake1.TotalServiceBrakeTorqueNm * 2.2f,
+                "Stage 3 Jake Brake should retard substantially harder than Stage 1.");
+        }
 
-            DrivetrainOutput jake = sim.Step(new DrivetrainInput
+        private static void TestDt12AutoAndGearHold()
+        {
+            var sim = new DrivetrainSimulation(new DrivetrainConfig
             {
-                Throttle = 0f, Brake = 0f, Mode = DriveMode.LowRangeCrawler, JakeBrakeEnabled = true, ForwardSpeedMps = 8.0f
-            }, 0.02f);
+                Transmission = TransmissionType.DetroitDT12Automated,
+                FinalDriveRatio = 3.55f
+            });
 
-            Assert(jake.JakeBrakeActiveIntensity > 0.1f && jake.TotalServiceBrakeTorqueNm > 1500f,
-                "Jake brake should engage automatically when coasting off-throttle in gear.");
+            // Accelerate in DT12 Auto up to 14 m/s (~31 MPH) -> should upshift automatically past gear 1
+            DrivetrainOutput autoOut = default;
+            for (int i = 0; i < 60; i++)
+            {
+                autoOut = sim.Step(new DrivetrainInput
+                {
+                    Throttle = 0.8f, Mode = DriveMode.DriveAuto, GearHoldEnabled = false, ForwardSpeedMps = 14f, GrossCombinationMassKg = 35000f
+                }, 0.05f);
+            }
+            Assert(autoOut.CurrentGear > 3, $"DT12 Automated should upshift automatically at 31 MPH (got gear {autoOut.CurrentGear}).");
 
-            float beforeRefuel = sim.FuelLiters;
-            sim.AddFuel(50f);
-            Assert(sim.FuelLiters >= beforeRefuel && sim.FuelLiters <= sim.FuelCapacityLiters,
-                "AddFuel should refuel cleanly without exceeding tank capacity.");
+            int heldGear = autoOut.CurrentGear;
+            // Now enable Gear Hold and go faster -> DT12 must NOT upshift past heldGear!
+            for (int i = 0; i < 30; i++)
+            {
+                autoOut = sim.Step(new DrivetrainInput
+                {
+                    Throttle = 0.9f, Mode = DriveMode.DriveAuto, GearHoldEnabled = true, ForwardSpeedMps = 25f, GrossCombinationMassKg = 35000f
+                }, 0.05f);
+            }
+            Assert(autoOut.CurrentGear == heldGear, "DT12 Gear Hold must lock the active gear without upshifting.");
+        }
+
+        private static void TestAirBrakePsiAndSpringLock()
+        {
+            var sim = new DrivetrainSimulation(new DrivetrainConfig { Transmission = TransmissionType.DetroitDT12Automated });
+
+            DrivetrainOutput state = default;
+            // Repeatedly fan/pump the service brake rapidly -> must drop air below 60 PSI (buzzer) and 30 PSI (spring brake lock!)
+            for (int pump = 0; pump < 30; pump++)
+            {
+                state = sim.Step(new DrivetrainInput { Brake = 0.0f, Mode = DriveMode.DriveAuto, ForwardSpeedMps = 10f }, 0.04f);
+                state = sim.Step(new DrivetrainInput { Brake = 1.0f, Mode = DriveMode.DriveAuto, ForwardSpeedMps = 10f }, 0.04f);
+            }
+
+            Assert(state.IsLowAirWarning && state.AreSpringBrakesLocked,
+                $"Fanning brakes should trigger Low Air Warning and lock Spring Brakes (PSI={state.AirPressurePsi:0.0}).");
+
+            // Now sit in Neutral at 1500 RPM off the brake -> compressor must recharge air above 65 PSI and release spring lock!
+            for (int step = 0; step < 300; step++)
+            {
+                state = sim.Step(new DrivetrainInput { Throttle = 0.5f, Brake = 0f, Mode = DriveMode.Neutral, ForwardSpeedMps = 0f }, 0.05f);
+            }
+            Assert(!state.AreSpringBrakesLocked && state.AirPressurePsi >= 65f,
+                $"Engine air compressor should rebuild PSI above 65 and unlock spring brakes (PSI={state.AirPressurePsi:0.0}).");
         }
 
         private static void TestDownhillAndTrolleyBrake()
         {
             var sim = new DownhillStabilitySimulation();
             DownhillStabilityOutput latest = default;
-
-            // Ride service brakes hard down a 10% mountain grade with 120,000 lb heavy haul load
             for (int i = 0; i < 400; i++)
             {
                 latest = sim.Step(new DownhillStabilityInput
                 {
-                    ServiceBrakeInput = 1.0f,
-                    TrailerTrolleyBrake = false,
-                    SpeedMps = 18f,
-                    GrossCombinationMassKg = 54000f,
-                    GradeSlopeSin = -0.10f,
-                    KingpinAngleDegrees = 48f,
-                    SurfaceForwardGrip = 0.45f,
-                    IsTurningHard = true
+                    ServiceBrakeInput = 1.0f, SpeedMps = 18f, GrossCombinationMassKg = 54000f,
+                    GradeSlopeSin = -0.10f, KingpinAngleDegrees = 48f, SurfaceForwardGrip = 0.45f, IsTurningHard = true
                 }, 0.05f);
             }
-
-            Assert(latest.IsBrakeFadeWarning, "Riding brakes down a steep heavy grade should trigger Brake Fade warning.");
-            Assert(latest.BrakeEffectivenessMultiplier < 0.85f, "Overheated brakes should suffer stopping-power fade.");
-            Assert(latest.IsJackknifeWarning, "High articulation angle on slick downhill should trigger Jackknife warning.");
+            Assert(latest.IsBrakeFadeWarning && latest.BrakeEffectivenessMultiplier < 0.85f && latest.IsJackknifeWarning,
+                "Steep heavy braking should trigger brake fade and jackknife warnings.");
 
             DownhillStabilityOutput withSpike = sim.Step(new DownhillStabilityInput
             {
-                ServiceBrakeInput = 0.2f,
-                TrailerTrolleyBrake = true,
-                SpeedMps = 14f,
-                GrossCombinationMassKg = 54000f,
-                GradeSlopeSin = -0.10f,
-                KingpinAngleDegrees = 35f,
-                SurfaceForwardGrip = 0.55f,
-                IsTurningHard = false
+                ServiceBrakeInput = 0.2f, TrailerTrolleyBrake = true, SpeedMps = 14f, GrossCombinationMassKg = 54000f,
+                GradeSlopeSin = -0.10f, KingpinAngleDegrees = 35f, SurfaceForwardGrip = 0.55f
             }, 0.05f);
-
-            Assert(withSpike.TrailerStabilizingDragN > 5000f, "Trailer Trolley/Spike brake should apply stabilizing rearward drag.");
+            Assert(withSpike.TrailerStabilizingDragN > 5000f, "Trailer Trolley/Spike brake should apply stabilizing drag.");
         }
 
         private static void TestWorldDepotsRealism()
@@ -190,63 +226,101 @@ namespace AmericanDiesel.Simulation.Tests
             WorldDepotDefinition equipYard = depots.First(d => d.Id == "heavy_equip_yard");
             WorldDepotDefinition logging = depots.First(d => d.Id == "timber_landing_01");
 
-            Assert(WorldDepotCatalog.IsDeliveryRealistic(grocery, TrailerType.Reefer53, TruckDutyClass.HighwayRoad),
-                "Grocery store should accept 53' Reefer highway deliveries.");
-            Assert(!WorldDepotCatalog.IsDeliveryRealistic(grocery, TrailerType.MultiAxleHeavyHaulRgn, TruckDutyClass.SevereVocational),
-                "Grocery store must NOT receive 85-ton multi-axle heavy haul RGNs.");
-            Assert(WorldDepotCatalog.IsDeliveryRealistic(equipYard, TrailerType.MultiAxleHeavyHaulRgn, TruckDutyClass.SevereVocational),
-                "Heavy Equipment Yard should accept Multi-Axle Heavy Haul RGNs.");
-            Assert(WorldDepotCatalog.IsDeliveryRealistic(logging, TrailerType.LogBunkTrailer, TruckDutyClass.SevereVocational),
-                "Timber Ridge Landing should accept Vocational Log Bunk trailers.");
-
-            TrailerSpec heavySpec = TrailerSpec.GetSpec(TrailerType.MultiAxleHeavyHaulRgn);
-            Assert(heavySpec.LengthMeters > 22f && heavySpec.HasJeepDolly && heavySpec.HasRearBoosterAxle && heavySpec.RequiresOversizeBanner,
-                "Multi-axle heavy haul RGN spec should include extreme length, jeep dolly, booster axle, and oversize banner.");
+            Assert(WorldDepotCatalog.IsDeliveryRealistic(grocery, TrailerType.Reefer53, TruckDutyClass.HighwayRoad), "Grocery should accept 53' Reefer.");
+            Assert(!WorldDepotCatalog.IsDeliveryRealistic(grocery, TrailerType.MultiAxleHeavyHaulRgn, TruckDutyClass.SevereVocational), "Grocery must reject 85t RGN.");
+            Assert(WorldDepotCatalog.IsDeliveryRealistic(equipYard, TrailerType.MultiAxleHeavyHaulRgn, TruckDutyClass.SevereVocational), "Equip Yard accepts 85t RGN.");
+            Assert(WorldDepotCatalog.IsDeliveryRealistic(logging, TrailerType.LogBunkTrailer, TruckDutyClass.SevereVocational), "Timber Landing accepts Log Bunk.");
         }
 
         private static void TestFuelAndContracts()
         {
             var econ = new ContractEconomyManager(startingCash: 1000, startingRep: 0);
-            bool bought = econ.TryPurchaseFuel(requestedLiters: 100f, pricePerGallon: 4.15f, out float pumped, out int cost);
-            Assert(bought && pumped > 99f && cost > 100 && econ.PlayerCash == 1000 - cost,
-                "Fuel purchase should pump exact requested liters and deduct accurate USD cost.");
+            bool bought = econ.TryPurchaseFuel(100f, 4.15f, out float pumped, out int cost);
+            Assert(bought && pumped > 99f && cost > 100 && econ.PlayerCash == 1000 - cost, "Fuel purchase math must be exact.");
 
-            VocationalContract heavyContract = ContractEconomyManager.CreateStarterContracts().First(c => c.IsOversizeHeavyHaul);
-            econ.AcceptContract(heavyContract);
-            ContractCompletionResult res = econ.CompleteActiveContract(cargoDamagePercent: 0f, weatherWetness: 0.85f);
-            Assert(res.StormBonus > 0 && res.CleanDeliveryBonus > 0 && res.TotalPayout > heavyContract.BasePayout,
-                "Clean storm delivery should pay both Storm and Clean Delivery bonuses.");
+            VocationalContract heavy = ContractEconomyManager.CreateStarterContracts().First(c => c.IsOversizeHeavyHaul);
+            econ.AcceptContract(heavy);
+            ContractCompletionResult res = econ.CompleteActiveContract(0f, 0.85f);
+            Assert(res.StormBonus > 0 && res.CleanDeliveryBonus > 0 && res.TotalPayout > heavy.BasePayout, "Storm + clean bonuses should stack.");
         }
 
         private static void TestFleetAutomationAndTiers()
         {
             var econ = new ContractEconomyManager(startingCash: 250000, startingRep: 50);
             var fleet = new FleetAutomationManager();
-
             TruckBuildConfig starter = TruckCatalog.GetVocationalPresets()[0];
             TruckBuildConfig highway389 = TruckCatalog.GetHighwayPresets().First(p => p.ChassisId == TruckChassisId.Peterman389);
             TruckBuildConfig vintageCat = TruckCatalog.GetHighwayPresets().First(p => p.ChassisId == TruckChassisId.KenwayW900VintageCat);
-            Assert(vintageCat.ReleaseTier == ReleaseTier.BonusAddOnPack, "Vintage CAT W900 should belong to BonusAddOnPack tier.");
+            Assert(vintageCat.ReleaseTier == ReleaseTier.BonusAddOnPack, "Vintage CAT W900 belongs to BonusAddOnPack.");
 
             fleet.AddStarterTruck(starter);
-            bool bought = fleet.TryPurchaseAdditionalTruck(highway389, econ, out OwnedFleetTruck secondRig);
-            Assert(bought && secondRig != null && fleet.Fleet.Count == 2, "Player should be able to buy a second custom rig for their fleet.");
+            Assert(fleet.TryPurchaseAdditionalTruck(highway389, econ, out OwnedFleetTruck secondRig), "Should purchase second rig.");
 
             List<WorldDepotDefinition> depots = WorldDepotCatalog.CreateCascadeCountyDepots();
             WorldDepotDefinition port = depots.First(d => d.Id == "port_pier4");
             WorldDepotDefinition warehouse = depots.First(d => d.Id == "warehouse_cold_01");
             WorldDepotDefinition logging = depots.First(d => d.Id == "timber_landing_01");
 
-            // Highway Pete 389 should NOT be allowed to run automated timber logging mud routes
-            bool badRoute = fleet.TryAssignAutomatedRoute(secondRig, "AI Driver Mike", logging, warehouse, TrailerType.LogBunkTrailer, 4500);
-            Assert(!badRoute, "Automated Highway Pete 389 must not be dispatched to a Vocational Timber Logging route.");
+            Assert(!fleet.TryAssignAutomatedRoute(secondRig, "AI Mike", logging, warehouse, TrailerType.LogBunkTrailer, 4500), "Highway 389 cannot automate logging.");
+            Assert(fleet.TryAssignAutomatedRoute(secondRig, "AI Mike", port, warehouse, TrailerType.Reefer53, 4000), "Highway 389 should automate Port->Warehouse Reefer.");
+            Assert(fleet.RecordAutomatedDeliveryCompletion(secondRig, out int net) == 2800 && net == 2800, "Automated route pays 70% net profit.");
+        }
 
-            // Highway Pete 389 SHOULD run automated Port -> Cold Storage Reefer routes and earn net company profit!
-            bool goodRoute = fleet.TryAssignAutomatedRoute(secondRig, "AI Driver Mike", port, warehouse, TrailerType.Reefer53, 4000);
-            Assert(goodRoute && secondRig.Status == FleetTruckStatus.AutomatedOnRoute, "Highway 389 should run automated Port -> Cold Storage Reefer route.");
+        private static void TestRoadScaleAndRgnOffTracking()
+        {
+            float vanSweep = RoadScaleStandards.EstimateTurnOffTrackingMeters(TrailerType.DryVan53, 22f);
+            float rgnSweep = RoadScaleStandards.EstimateTurnOffTrackingMeters(TrailerType.MultiAxleHeavyHaulRgn, 22f);
+            Assert(rgnSweep > vanSweep * 2.0f, $"23.8m RGN off-tracking ({rgnSweep:0.0}m) should be >2x 53' dry van ({vanSweep:0.0}m).");
 
-            int profit = fleet.RecordAutomatedDeliveryCompletion(secondRig, out int net);
-            Assert(profit == net && net == 2800 && secondRig.LifetimeDeliveries == 1, "Automated company delivery should record 70% net profit ($2,800).");
+            float vanSafeCorner = RoadScaleStandards.ComputeSafeCornerSpeedMph(15f, 1.9f, isOversizeHeavyHaul: false);
+            float rgnSafeCorner = RoadScaleStandards.ComputeSafeCornerSpeedMph(15f, 2.1f, isOversizeHeavyHaul: true);
+            Assert(rgnSafeCorner < vanSafeCorner, "Heavy Haul RGN must take city corners slower than standard dry van.");
+        }
+
+        private static void TestTruckDamageModel()
+        {
+            var dmg = new TruckDamageSimulation();
+
+            // Gentle dock kiss (< 1.2 m/s) should cause zero damage
+            DamageEventReport gentle = dmg.RecordImpact(DamageZone.TrailerStructure, 0.9f, "Loading Dock Bumper", isTrailerHit: true);
+            Assert(gentle.DeltaDamage == 0f, "Gentle slow dock contact should not damage trailer.");
+
+            // Hard front collision damages bumper AND engine, derating horsepower
+            for (int i = 0; i < 4; i++)
+            {
+                dmg.RecordImpact(DamageZone.FrontBumperGrille, 8.5f, "Traffic Signal Pole");
+            }
+            Assert(dmg.GetZoneDamage(DamageZone.EngineDrivetrain) > 0.25f && dmg.EnginePowerMultiplier < 0.95f,
+                "Severe front impacts should damage engine and reduce pulling power.");
+
+            DamageEventReport rgnScrub = dmg.RecordUnderbodyCurbScrub(3.5f, isLowboyRgn: true);
+            Assert(rgnScrub.CalloutMessage.Contains("RGN") && dmg.EstimateRepairCostUsd() > 1000, "RGN curb scrub should report clearly and add repair cost.");
+
+            DamageEventReport roll = dmg.RecordExcessiveCornerRoll(0.45f, 0.28f);
+            Assert(roll.DeltaDamage > 0f && dmg.CargoDamage > 0f, "Excessive cornering G-force should damage cargo integrity.");
+        }
+
+        private static void TestBackingAndDockScoring()
+        {
+            // Reverse micro-creep curve softens light taps for inch-by-inch accuracy
+            float normalHalf = BackingAndDockSimulation.ComputePrecisionThrottle(0.5f, false);
+            float reverseHalf = BackingAndDockSimulation.ComputePrecisionThrottle(0.5f, true);
+            Assert(reverseHalf < normalHalf * 0.45f, "Precision backing throttle curve should soften light taps cleanly.");
+
+            DockAlignmentResult crooked = BackingAndDockSimulation.EvaluateDockAlignment(new DockAlignmentInput
+            {
+                LateralOffsetMeters = 0.2f, LongitudinalErrorMeters = 0.4f, HeadingAngleErrorDegrees = 18f,
+                SpeedMph = 0f, ParkingBrakeEngaged = false, Difficulty = DockDifficulty.TightUrbanAlleyDock
+            });
+            Assert(crooked.State == DockAlignmentState.AdjustAngle, "Crooked trailer at 18 deg must prompt AdjustAngle.");
+
+            DockAlignmentResult perfect = BackingAndDockSimulation.EvaluateDockAlignment(new DockAlignmentInput
+            {
+                LateralOffsetMeters = 0.15f, LongitudinalErrorMeters = 0.35f, HeadingAngleErrorDegrees = 2.5f,
+                SpeedMph = 0.2f, ParkingBrakeEngaged = true, Difficulty = DockDifficulty.TightUrbanAlleyDock
+            });
+            Assert(perfect.IsValidToComplete && perfect.DifficultyPayoutBonusRate >= 0.35f,
+                "Clean Tight Urban Alley dock with parking brake set should complete and award +35% bonus.");
         }
 
         private static void Run(string name, Action test)

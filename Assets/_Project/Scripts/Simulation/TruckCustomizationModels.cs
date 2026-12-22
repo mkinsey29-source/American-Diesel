@@ -181,6 +181,7 @@ namespace AmericanDiesel.Simulation
         public TruckBodyCategory BodyCategory = TruckBodyCategory.ModernHeavyHighway;
         public TruckChassisId ChassisId = TruckChassisId.WestStar49XHighway;
         public DieselEngineSoundFamily EngineSoundFamily = DieselEngineSoundFamily.DetroitSeries60Whistle;
+        public TransmissionType Transmission = TransmissionType.DetroitDT12Automated;
         public CabStyle CabStyle = CabStyle.HighRoofAeroSleeper;
         public WheelbaseStyle Wheelbase = WheelbaseStyle.StandardHighway244;
         public SuspensionStance SuspensionStance = SuspensionStance.HighwayStandard;
@@ -493,7 +494,7 @@ namespace AmericanDiesel.Simulation
                     ChassisMassKg = 9450f,
                     PurchasePrice = 158000
                 },
-                // Classic Kenworth W900L Custom Show-Rig (CAT C15 Straight-Pipe!)
+                // Classic Kenworth W900L Custom Show-Rig (CAT C15 Straight-Pipe + Eaton 18-Speed Manual!)
                 new TruckBuildConfig
                 {
                     PresetName = "Kenway W900L — Bullhauler Chrome Legend",
@@ -501,6 +502,7 @@ namespace AmericanDiesel.Simulation
                     BodyCategory = TruckBodyCategory.ClassicLongNose,
                     ChassisId = TruckChassisId.KenwayW900L,
                     EngineSoundFamily = DieselEngineSoundFamily.CatC15StraightPipe,
+                    Transmission = TransmissionType.Eaton18SpeedHeavyManual,
                     CabStyle = CabStyle.FlatTopSleeper,
                     Wheelbase = WheelbaseStyle.StretchedShowRig295,
                     SuspensionStance = SuspensionStance.ShowLowered,
@@ -531,6 +533,7 @@ namespace AmericanDiesel.Simulation
                     BodyCategory = TruckBodyCategory.ClassicLongNose,
                     ChassisId = TruckChassisId.KenwayW900VintageCat,
                     EngineSoundFamily = DieselEngineSoundFamily.CatC15StraightPipe,
+                    Transmission = TransmissionType.Eaton18SpeedHeavyManual,
                     CabStyle = CabStyle.FlatTopSleeper,
                     Wheelbase = WheelbaseStyle.ExtendedLong265,
                     SuspensionStance = SuspensionStance.HighwayStandard,
@@ -551,7 +554,7 @@ namespace AmericanDiesel.Simulation
                     ChassisMassKg = 9500f,
                     PurchasePrice = 152000
                 },
-                // Classic Peterbilt 389 Custom Long-Hood (CAT C15 Straight-Pipe!)
+                // Classic Peterbilt 389 Custom Long-Hood (CAT C15 Straight-Pipe + Eaton 18-Speed Manual!)
                 new TruckBuildConfig
                 {
                     PresetName = "Peterman 389 — Heritage Red & White Custom",
@@ -559,6 +562,7 @@ namespace AmericanDiesel.Simulation
                     BodyCategory = TruckBodyCategory.ClassicLongNose,
                     ChassisId = TruckChassisId.Peterman389,
                     EngineSoundFamily = DieselEngineSoundFamily.CatC15StraightPipe,
+                    Transmission = TransmissionType.Eaton18SpeedHeavyManual,
                     CabStyle = CabStyle.FlatTopSleeper,
                     Wheelbase = WheelbaseStyle.StretchedShowRig295,
                     SuspensionStance = SuspensionStance.ShowLowered,

@@ -26,6 +26,7 @@ namespace AmericanDiesel.Runtime.Vehicle
         [SerializeField] private GameObject heavyHaulOversizeBanners;
         [SerializeField] private GameObject heavyHaulJeepAndBoosterVisuals;
         [SerializeField] private GameObject tankerBodyGroup;
+        [SerializeField] private GameObject landingGearLegsGroup;
 
         private Rigidbody _trailerRb;
         private ConfigurableJoint _hitchJoint;
@@ -36,6 +37,7 @@ namespace AmericanDiesel.Runtime.Vehicle
         public bool IsAttached => _attachedTruck != null && _hitchJoint != null;
         public float CargoDamageNormalized => Mathf.Clamp01(_accumulatedDamage);
         public TrailerSpec ActiveSpec => _activeSpec;
+        public Transform KingpinAnchor => kingpinAnchor;
 
         private void Awake()
         {
@@ -56,7 +58,8 @@ namespace AmericanDiesel.Runtime.Vehicle
             GameObject heavyDeck = null,
             GameObject oversizeBanners = null,
             GameObject jeepAndBooster = null,
-            GameObject tanker = null)
+            GameObject tanker = null,
+            GameObject landingGear = null)
         {
             kingpinAnchor = kingpin;
             trailerWheels = wheels;
@@ -69,6 +72,24 @@ namespace AmericanDiesel.Runtime.Vehicle
             heavyHaulOversizeBanners = oversizeBanners;
             heavyHaulJeepAndBoosterVisuals = jeepAndBooster;
             tankerBodyGroup = tanker;
+            landingGearLegsGroup = landingGear;
+        }
+
+        public bool CanPhysicallyCouple(TruckController truck, out float kingpinDistanceMeters)
+        {
+            kingpinDistanceMeters = 999f;
+            if (IsAttached || truck == null || truck.FifthWheelPivot == null) return false;
+            Vector3 kingpinWorld = kingpinAnchor != null ? kingpinAnchor.position : transform.TransformPoint(new Vector3(0f, 1.2f, 5.4f));
+            kingpinDistanceMeters = Vector3.Distance(truck.FifthWheelPivot.position, kingpinWorld);
+            float alignAngle = Vector3.Angle(truck.transform.forward, transform.forward);
+            return kingpinDistanceMeters <= 2.4f && alignAngle <= 38f;
+        }
+
+        public bool TryPhysicalCouple(TruckController truck)
+        {
+            if (!CanPhysicallyCouple(truck, out _)) return false;
+            AttachToTruck(truck, truck.FifthWheelPivot, snapPosition: false);
+            return true;
         }
 
         public void ConfigureForTrailerAndCargo(TrailerType trailerType, float cargoMassKg, float centerOfGravityHeightMeters)
@@ -81,7 +102,8 @@ namespace AmericanDiesel.Runtime.Vehicle
             _trailerRb.centerOfMass = new Vector3(0f, Mathf.Clamp(centerOfGravityHeightMeters * 0.55f, 0.75f, 1.85f), rearBiasZ);
             _accumulatedDamage = 0f;
 
-            // Toggle visual trailer variant meshes
+            if (_attachedTruck != null) _attachedTruck.SetAttachedTrailerMass(_trailerRb.mass);
+
             SetActiveSafe(dryVanBodyGroup, trailerType == TrailerType.DryVan53 || trailerType == TrailerType.Reefer53);
             SetActiveSafe(reeferUnitGroup, trailerType == TrailerType.Reefer53);
             SetActiveSafe(logBunkCargoGroup, trailerType == TrailerType.LogBunkTrailer);
@@ -91,7 +113,6 @@ namespace AmericanDiesel.Runtime.Vehicle
             SetActiveSafe(heavyHaulJeepAndBoosterVisuals, _activeSpec.HasJeepDolly || _activeSpec.HasRearBoosterAxle);
             SetActiveSafe(tankerBodyGroup, trailerType == TrailerType.FuelTanker);
 
-            // Adjust kingpin longitudinal offset for extreme-length Heavy Haul rigs so off-tracking is genuinely wider!
             if (kingpinAnchor != null)
             {
                 float kingpinZ = trailerType == TrailerType.MultiAxleHeavyHaulRgn ? 9.8f : 5.4f;
@@ -99,7 +120,7 @@ namespace AmericanDiesel.Runtime.Vehicle
             }
         }
 
-        public void AttachToTruck(TruckController truck, Transform fifthWheelPivot)
+        public void AttachToTruck(TruckController truck, Transform fifthWheelPivot, bool snapPosition = true)
         {
             if (truck == null || fifthWheelPivot == null) return;
             Detach();
@@ -111,8 +132,16 @@ namespace AmericanDiesel.Runtime.Vehicle
                 ? transform.InverseTransformPoint(kingpinAnchor.position)
                 : new Vector3(0f, 1.2f, 5.4f);
 
-            transform.rotation = truck.transform.rotation;
-            transform.position = fifthWheelPivot.position - transform.TransformVector(localKingpin);
+            if (snapPosition)
+            {
+                transform.rotation = truck.transform.rotation;
+                transform.position = fifthWheelPivot.position - transform.TransformVector(localKingpin);
+            }
+            else
+            {
+                // Smoothly lock kingpin jaws onto the fifth wheel while preserving natural angle
+                transform.position = fifthWheelPivot.position - transform.TransformVector(localKingpin);
+            }
 
             _hitchJoint = gameObject.AddComponent<ConfigurableJoint>();
             _hitchJoint.connectedBody = truck.Body;
@@ -132,6 +161,10 @@ namespace AmericanDiesel.Runtime.Vehicle
             _hitchJoint.highAngularXLimit = new SoftJointLimit { limit = 16f };
             _hitchJoint.angularYLimit = new SoftJointLimit { limit = 78f };
             _hitchJoint.angularZLimit = new SoftJointLimit { limit = 10f };
+
+            // Crank landing gear legs UP when coupled & air lines connected!
+            SetActiveSafe(landingGearLegsGroup, false);
+            _attachedTruck.SetAttachedTrailerMass(_trailerRb.mass);
         }
 
         public void Detach()
@@ -141,7 +174,13 @@ namespace AmericanDiesel.Runtime.Vehicle
                 Destroy(_hitchJoint);
                 _hitchJoint = null;
             }
-            _attachedTruck = null;
+            if (_attachedTruck != null)
+            {
+                _attachedTruck.SetAttachedTrailerMass(0f);
+                _attachedTruck = null;
+            }
+            // Drop trailer landing gear legs DOWN to support uncoupled trailer!
+            SetActiveSafe(landingGearLegsGroup, true);
         }
 
         private void FixedUpdate()
@@ -182,6 +221,16 @@ namespace AmericanDiesel.Runtime.Vehicle
         private void OnCollisionEnter(Collision collision)
         {
             float impact = collision.relativeVelocity.magnitude;
+            if (impact > 1.35f && _attachedTruck != null)
+            {
+                TruckDamageController dmg = _attachedTruck.GetComponent<TruckDamageController>();
+                if (dmg != null)
+                {
+                    dmg.ReportTrailerCollision(collision, transform);
+                    _accumulatedDamage = dmg.CargoDamage;
+                    return;
+                }
+            }
             if (impact > 4.5f)
             {
                 _accumulatedDamage = Mathf.Clamp01(_accumulatedDamage + (impact - 4.5f) * 0.035f);

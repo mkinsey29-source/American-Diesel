@@ -7,28 +7,27 @@ using AmericanDiesel.Runtime.Input;
 using AmericanDiesel.Runtime.CameraSystem;
 using AmericanDiesel.Runtime.UI;
 using AmericanDiesel.Runtime.Gameplay;
+using AmericanDiesel.Runtime.Traffic;
 
 namespace AmericanDiesel.Runtime.Bootstrap
 {
     /// <summary>
-    /// Procedural Phase 1 Vertical Slice builder for American Diesel.
-    /// Drop this on an empty GameObject (or click "American Diesel > 1. Create Phase 1 Vertical Slice Scene")
-    /// and press Play to immediately drive a Road or Vocational truck with first-person cab dash,
-    /// live working side mirrors, multi-axle trailers, diesel fueling stop, and a City-to-Timber-Ridge mud grade.
+    /// Pacific Northwest Cascade County Vertical Slice & Phase 2 City Builder.
+    /// Builds AASHTO-scaled 4-lane Harbor City boulevards, 2 working 4-way traffic signal intersections,
+    /// lane-aware AI traffic, raised city curbs, diesel fueling stop, 4 distinct loading docks
+    /// (Tight Urban Alley, Standard 90 Warehouse, Oversize RGN Staging Pad, Timber Ridge Mud Landing),
+    /// live automated company fleet truck, and a fully equipped Road/Vocational semi-truck.
     /// </summary>
     public class VerticalSliceBootstrap : MonoBehaviour
     {
-        [SerializeField] private bool startInVocationalRig = true;
+        [SerializeField] private bool startInVocationalRig = false;
         [SerializeField] private TruckCameraMode startingCameraMode = TruckCameraMode.CabFirstPerson;
 
         private bool _built;
 
         private void Start()
         {
-            if (!_built)
-            {
-                BuildVerticalSliceRuntime();
-            }
+            if (!_built) BuildVerticalSliceRuntime();
         }
 
         public void BuildVerticalSliceRuntime()
@@ -38,40 +37,52 @@ namespace AmericanDiesel.Runtime.Bootstrap
 
             Shader urpLit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
 
-            // 1. Lighting & Weather
+            // 1. Directional Sun (Pacific Northwest Coastal Daylight)
             Light sun = FindFirstObjectByType<Light>();
             if (sun == null)
             {
                 GameObject sunGo = new GameObject("Directional Sun");
                 sun = sunGo.AddComponent<Light>();
                 sun.type = LightType.Directional;
-                sun.transform.rotation = Quaternion.Euler(42f, -35f, 0f);
+                sun.transform.rotation = Quaternion.Euler(40f, -32f, 0f);
                 sun.shadows = LightShadows.Soft;
             }
 
-            // 2. Build Compact City-to-Rural Vertical Slice World
+            // 2. Build AASHTO-Scaled Pacific Northwest Harbor City + Rural Timber Ridge + Working Traffic Signals & Docks
             List<Material> wettableAsphalt = new List<Material>();
-            Transform deliveryBeacon;
-            BuildCityToTimberWorld(urpLit, wettableAsphalt, out deliveryBeacon);
+            DockBayTrigger[] dockBays;
+            TrafficLightIntersection[] signals;
+            Vector3[][] cityTrafficLoops;
+            BuildPacificNorthwestWorld(urpLit, wettableAsphalt, out dockBays, out signals, out cityTrafficLoops);
 
-            // 3. Build Playable American Truck (with Cab Interior, Live Side Mirrors, and Road+Vocational Modular Parts)
+            // 3. Build Playable American Truck (with Damage Model, Cab Interior, Live Side Mirrors, and Road+Vocational Parts)
             TruckController truck;
+            TruckDamageController damageCtrl;
             ModularTruckAssembler assembler;
             TruckMirrorRig mirrorRig;
             Transform cabEyeAnchor;
             Transform hoodCamAnchor;
-            BuildPlayerTruck(urpLit, new Vector3(0f, 1.3f, 0f), out truck, out assembler, out mirrorRig, out cabEyeAnchor, out hoodCamAnchor);
+            BuildPlayerTruck(
+                urpLit,
+                new Vector3(3.66f, 1.35f, 8f), // Right northbound lane of 4-lane Harbor City Blvd!
+                out truck,
+                out damageCtrl,
+                out assembler,
+                out mirrorRig,
+                out cabEyeAnchor,
+                out hoodCamAnchor);
 
-            // 4. Build Articulated Multi-Variant Semi-Trailer
-            TrailerHitchController trailer = BuildMultiVariantTrailer(urpLit, new Vector3(0f, 1.3f, -12f));
+            // 4. Build Articulated Multi-Variant Semi-Trailer (with visual Landing Gear legs for physical coupling!)
+            TrailerHitchController trailer = BuildMultiVariantTrailer(urpLit, new Vector3(3.66f, 1.35f, -5f));
+            damageCtrl.BindTrailer(trailer);
 
-            // 5. Weather Manager + Rain Particle System
+            // 5. Dynamic Pacific Northwest Weather + Rain Particles
             GameObject weatherGo = new GameObject("WeatherManager");
             WeatherManager weather = weatherGo.AddComponent<WeatherManager>();
             ParticleSystem rainPs = BuildRainParticleSystem();
             weather.BindReferences(sun, rainPs, truck.transform, wettableAsphalt.ToArray());
 
-            // 6. Camera Rig + Photorealistic Photo Mode Studio + Diesel Engine Audio
+            // 6. Camera Rig + Ultra Photorealistic Photo Mode + Heavy Diesel Audio
             Camera mainCam = Camera.main;
             if (mainCam == null)
             {
@@ -91,7 +102,7 @@ namespace AmericanDiesel.Runtime.Bootstrap
                 truck.gameObject.AddComponent<AmericanDiesel.Runtime.Audio.DieselEngineAudioController>();
             dieselAudio.BindTruck(truck);
 
-            // 7. Job Session Controller
+            // 7. Job Session Controller with 4 Realistic Loading Docks
             GameObject jobGo = new GameObject("JobSessionController");
             JobSessionController jobs = jobGo.AddComponent<JobSessionController>();
 
@@ -99,19 +110,217 @@ namespace AmericanDiesel.Runtime.Bootstrap
                 ? TruckCatalog.GetVocationalPresets()
                 : TruckCatalog.GetHighwayPresets();
             assembler.ApplyBuild(initialList[0], truck);
+            jobs.BindSession(truck, trailer, dockBays, damageCtrl);
 
-            jobs.BindSession(truck, trailer, deliveryBeacon);
-
-            // 8. Input Manager & Tablet Landscape HUD
+            // 8. Android Tablet Input & Full Telemetry HUD
             GameObject uiGo = new GameObject("AndroidTabletSystems");
             TabletInputManager inputMgr = uiGo.AddComponent<TabletInputManager>();
             inputMgr.BindTruck(truck);
 
             TabletHudController hud = uiGo.AddComponent<TabletHudController>();
-            hud.BindSystems(truck, trailer, assembler, mirrorRig, inputMgr, camRig, jobs, photoStudio, dieselAudio);
+            hud.BindSystems(truck, trailer, assembler, mirrorRig, inputMgr, camRig, jobs, photoStudio, dieselAudio, damageCtrl);
 
-            // 9. Spawn a Live Automated Company Fleet Truck cruising Harbor City Cross Street!
+            // 9. Spawn Harbor City AI Traffic Fleet (obeys 4-way lights & yields for wide turns/backing!)
+            GameObject trafficGo = new GameObject("HarborCityTrafficManager");
+            CityTrafficManager trafficMgr = trafficGo.AddComponent<CityTrafficManager>();
+            trafficMgr.SpawnCityTrafficFleet(urpLit, signals, cityTrafficLoops);
+
+            // 10. Spawn Live Automated Company Fleet Rig (your custom Peterman 389 hauling a 53' Reefer!)
             SpawnSampleAutomatedCompanyRig(urpLit);
+        }
+
+        private void BuildPacificNorthwestWorld(
+            Shader lit,
+            List<Material> wettableAsphalt,
+            out DockBayTrigger[] dockBays,
+            out TrafficLightIntersection[] intersections,
+            out Vector3[][] trafficLoops)
+        {
+            GameObject worldRoot = new GameObject("CascadeCounty_PacificNorthwest");
+
+            Material asphaltMat = CreateMat(lit, new Color(0.16f, 0.17f, 0.19f), 0.05f, 0.24f);
+            wettableAsphalt.Add(asphaltMat);
+            Material concreteMat = CreateMat(lit, new Color(0.58f, 0.59f, 0.60f), 0.02f, 0.22f);
+            Material curbMat = CreateMat(lit, new Color(0.72f, 0.72f, 0.70f), 0.02f, 0.20f);
+            Material laneYellowMat = CreateMat(lit, new Color(0.92f, 0.72f, 0.12f), 0.05f, 0.30f);
+            Material gravelMat = CreateMat(lit, new Color(0.44f, 0.41f, 0.37f), 0.0f, 0.14f);
+            Material dirtMat = CreateMat(lit, new Color(0.32f, 0.22f, 0.14f), 0.0f, 0.12f);
+            Material mudMat = CreateMat(lit, new Color(0.19f, 0.13f, 0.08f), 0.06f, 0.60f);
+            Material grassMat = CreateMat(lit, new Color(0.14f, 0.28f, 0.14f), 0.0f, 0.12f);
+            Material buildingMat = CreateMat(lit, new Color(0.56f, 0.60f, 0.64f), 0.05f, 0.28f);
+            Material retailBrickMat = CreateMat(lit, new Color(0.58f, 0.26f, 0.20f), 0.04f, 0.22f);
+            Material fuelCanopyMat = CreateMat(lit, new Color(0.84f, 0.16f, 0.14f), 0.15f, 0.50f);
+            Material bollardMat = CreateMat(lit, new Color(0.95f, 0.76f, 0.06f), 0.2f, 0.45f);
+
+            // Base PNW Valley Terrain
+            GameObject valley = CreateBlock("PNW_ValleyGround", worldRoot.transform, new Vector3(0f, -0.58f, 180f), new Vector3(700f, 1f, 800f), grassMat);
+            valley.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.LooseDirt, 0.3f);
+
+            // === AASHTO-SCALED 4-LANE HARBOR CITY BOULEVARD (14.64m roadbed + 2.44m shoulders = 19.5m!) ===
+            float blvdW = RoadScaleStandards.FourLaneBoulevardWidthMeters + RoadScaleStandards.RoadShoulderWidthMeters * 2f;
+            GameObject mainBlvd = CreateBlock("HarborCity_4LaneBoulevard", worldRoot.transform, new Vector3(0f, 0f, 95f), new Vector3(blvdW, 0.2f, 240f), asphaltMat);
+            mainBlvd.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.Asphalt, 0f);
+            // Center double-yellow divider line
+            CreateBlock("CenterDoubleYellow", worldRoot.transform, new Vector3(0f, 0.11f, 95f), new Vector3(0.32f, 0.02f, 236f), laneYellowMat, false);
+
+            // Cross Arterial 1 (Downtown Market & Cold-Storage Avenue at Z = 72)
+            GameObject cross1 = CreateBlock("HarborCity_MarketCrossAve", worldRoot.transform, new Vector3(0f, 0.01f, 72f), new Vector3(190f, 0.2f, blvdW), asphaltMat);
+            cross1.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.Asphalt, 0f);
+
+            // Cross Arterial 2 (Industrial Heavy-Haul Avenue at Z = 152)
+            GameObject cross2 = CreateBlock("HarborCity_IndustrialCrossAve", worldRoot.transform, new Vector3(0f, 0.01f, 152f), new Vector3(190f, 0.2f, blvdW), asphaltMat);
+            cross2.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.Asphalt, 0f);
+
+            // Raised Concrete Curbs along downtown block edges (real collision feedback if you cut corners!)
+            CreateBlock("CityCurb_SW", worldRoot.transform, new Vector3(-11.2f, 0.16f, 26f), new Vector3(1.2f, 0.32f, 64f), curbMat, true);
+            CreateBlock("CityCurb_SE", worldRoot.transform, new Vector3( 11.2f, 0.16f, 26f), new Vector3(1.2f, 0.32f, 64f), curbMat, true);
+            CreateBlock("CityCurb_MidW", worldRoot.transform, new Vector3(-11.2f, 0.16f, 112f), new Vector3(1.2f, 0.32f, 48f), curbMat, true);
+
+            // === 2 WORKING 4-WAY TRAFFIC SIGNAL INTERSECTIONS ===
+            TrafficLightIntersection sig1 = BuildTrafficIntersection(worldRoot.transform, "Intersection_MarketBlvd", new Vector3(0f, 0f, 72f), lit);
+            TrafficLightIntersection sig2 = BuildTrafficIntersection(worldRoot.transform, "Intersection_IndustrialAve", new Vector3(0f, 0f, 152f), lit);
+            intersections = new TrafficLightIntersection[] { sig1, sig2 };
+
+            // === DOCK 1: HARBOR MARKET GROCERY — TIGHT URBAN ALLEY DOCK (West of Z=42) ===
+            GameObject groceryApron = CreateBlock("HarborMarket_TightAlleyApron", worldRoot.transform, new Vector3(-31f, 0.02f, 42f), new Vector3(36f, 0.2f, 26f), concreteMat);
+            groceryApron.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.Asphalt, 0f);
+            CreateBlock("HarborMarket_StoreBuilding", worldRoot.transform, new Vector3(-52f, 5.2f, 42f), new Vector3(14f, 10.4f, 28f), retailBrickMat, true);
+            // Realistic tight urban obstacles (dumpster + yellow bollards framing the alley bay!)
+            CreateBlock("AlleyBollard_North", worldRoot.transform, new Vector3(-43.8f, 0.7f, 44.6f), new Vector3(0.45f, 1.4f, 0.45f), bollardMat, true);
+            CreateBlock("AlleyBollard_South", worldRoot.transform, new Vector3(-43.8f, 0.7f, 39.4f), new Vector3(0.45f, 1.4f, 0.45f), bollardMat, true);
+            CreateBlock("AlleyDumpster_Obstacle", worldRoot.transform, new Vector3(-42.5f, 1.1f, 50.5f), new Vector3(3.4f, 2.2f, 4.2f), CreateMat(lit, new Color(0.14f, 0.34f, 0.20f), 0.2f, 0.3f), true);
+            DockBayTrigger dockTightAlley = BuildDockBay(worldRoot.transform, "Harbor Market Tight Alley Dock", DockDifficulty.TightUrbanAlleyDock,
+                new Vector3(-37.5f, 0.14f, 42f), Quaternion.Euler(0f, 90f, 0f), 14.5f, RoadScaleStandards.StandardDockBayWidthMeters, lit);
+
+            // === DOCK 2: HARBOR COLD-STORAGE WAREHOUSE — STANDARD 90° SIGHT-SIDE DOCK (East of Z=42) ===
+            GameObject warehouseApron = CreateBlock("ColdStorage_ConcreteApron", worldRoot.transform, new Vector3(38f, 0.02f, 40f), new Vector3(48f, 0.2f, 38f), concreteMat);
+            warehouseApron.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.Asphalt, 0f);
+            CreateBlock("ColdStorage_WarehouseBuilding", worldRoot.transform, new Vector3(66f, 6.5f, 40f), new Vector3(16f, 13f, 40f), buildingMat, true);
+            // Parked neighboring reefer trailer beside Bay 2 for authentic mirror sight-side backing!
+            CreateBlock("ParkedNeighborTrailer_Bay1", worldRoot.transform, new Vector3(50.5f, 2.2f, 48.5f), new Vector3(13.5f, 3.8f, 2.6f), CreateMat(lit, new Color(0.90f, 0.91f, 0.93f), 0.1f, 0.6f), true);
+            DockBayTrigger dockWarehouse90 = BuildDockBay(worldRoot.transform, "Harbor Cold-Storage Dock Bay 2", DockDifficulty.StandardSightSide90,
+                new Vector3(50.5f, 0.14f, 40f), Quaternion.Euler(0f, -90f, 0f), 14.5f, RoadScaleStandards.StandardDockBayWidthMeters, lit);
+
+            // === DIESEL TRUCK STOP & RIG SHOP REPAIR BAY (East of Blvd at Z=112) ===
+            GameObject fuelPad = CreateBlock("HarborDieselStop_Pad", worldRoot.transform, new Vector3(24f, 0.02f, 112f), new Vector3(24f, 0.2f, 32f), asphaltMat);
+            fuelPad.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.Asphalt, 0f);
+            CreateBlock("FuelCanopyRoof", worldRoot.transform, new Vector3(24f, 6.0f, 112f), new Vector3(14f, 0.65f, 22f), fuelCanopyMat, false);
+            CreateBlock("FuelPumpIsland", worldRoot.transform, new Vector3(29.5f, 1.1f, 112f), new Vector3(1.6f, 2.2f, 12f), CreateMat(lit, Color.white, 0.2f, 0.6f), true);
+            GameObject fuelTriggerGo = new GameObject("FuelStationTrigger");
+            fuelTriggerGo.transform.SetParent(worldRoot.transform);
+            fuelTriggerGo.transform.position = new Vector3(23.5f, 1.8f, 112f);
+            BoxCollider fuelCol = fuelTriggerGo.AddComponent<BoxCollider>();
+            fuelCol.isTrigger = true;
+            fuelCol.size = new Vector3(8.5f, 4f, 20f);
+            fuelTriggerGo.AddComponent<FuelStationZone>().Configure("Harbor City PNW Diesel Stop", 4.19f);
+
+            // === DOCK 3: IRONWORKS HEAVY EQUIPMENT YARD — OVERSIZE MULTI-AXLE RGN PAD (West of Blvd at Z=112) ===
+            GameObject heavyPad = CreateBlock("IronWorks_HeavyEquipmentYardPad", worldRoot.transform, new Vector3(-42f, 0.02f, 112f), new Vector3(58f, 0.2f, 42f), gravelMat);
+            heavyPad.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.PackedGravel, 0.1f);
+            CreateBlock("IronWorks_EquipmentShop", worldRoot.transform, new Vector3(-68f, 5f, 112f), new Vector3(12f, 10f, 34f), buildingMat, true);
+            DockBayTrigger dockHeavyHaul = BuildDockBay(worldRoot.transform, "IronWorks Oversize RGN Staging Pad", DockDifficulty.HeavyHaulOversizePad,
+                new Vector3(-44f, 0.14f, 112f), Quaternion.Euler(0f, 90f, 0f), 22.0f, 4.6f, lit);
+
+            // === RURAL PACIFIC NORTHWEST TRANSITION: SAWMILL GRAVEL CLIMB -> TIMBER RIDGE MUD LOGGING TRACK ===
+            GameObject gravelClimb = CreateBlock("Sawmill_GravelMountainGrade", worldRoot.transform, new Vector3(0f, 4.2f, 258f), new Vector3(16f, 0.4f, 94f), gravelMat);
+            gravelClimb.transform.rotation = Quaternion.Euler(-5.2f, 0f, 0f);
+            gravelClimb.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.PackedGravel, 0.2f);
+
+            GameObject mudPit = CreateBlock("TimberRidge_DeepMudLoggingTrack", worldRoot.transform, new Vector3(0f, 8.4f, 346f), new Vector3(15f, 0.4f, 86f), mudMat);
+            mudPit.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.MudTrack, 0.88f);
+
+            GameObject loggingPad = CreateBlock("TimberRidge_ClearCutLanding", worldRoot.transform, new Vector3(0f, 8.4f, 432f), new Vector3(52f, 0.4f, 88f), dirtMat);
+            loggingPad.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.LooseDirt, 0.35f);
+
+            DockBayTrigger dockTimberLanding = BuildDockBay(worldRoot.transform, "Timber Ridge Logging Landing", DockDifficulty.EasyPullThrough,
+                new Vector3(0f, 8.66f, 438f), Quaternion.identity, 16.0f, 5.0f, lit);
+
+            // Tall Pacific Northwest Douglas Fir Evergreens lining the rural climb & logging camp
+            Material trunkMat = CreateMat(lit, new Color(0.26f, 0.16f, 0.09f), 0f, 0.1f);
+            Material pineMat = CreateMat(lit, new Color(0.07f, 0.22f, 0.11f), 0f, 0.12f);
+            for (int i = 0; i < 20; i++)
+            {
+                float z = 216f + i * 13f;
+                float side = (i % 2 == 0) ? -14.5f : 14.5f;
+                float yBase = z < 304f ? Mathf.Lerp(0f, 8.4f, (z - 212f) / 92f) : 8.4f;
+                CreateBlock($"PNW_FirTrunk_{i}", worldRoot.transform, new Vector3(side, yBase + 3.5f, z), new Vector3(0.75f, 7f, 0.75f), trunkMat, false);
+                CreateBlock($"PNW_FirCanopy_{i}", worldRoot.transform, new Vector3(side, yBase + 9.2f, z), new Vector3(4.8f, 7.5f, 4.8f), pineMat, false);
+            }
+
+            dockBays = new DockBayTrigger[] { dockTightAlley, dockWarehouse90, dockHeavyHaul, dockTimberLanding };
+
+            // Realistic Multi-Lane City AI Traffic Loops aligned to 3.66m US lanes!
+            trafficLoops = new Vector3[][]
+            {
+                // Southbound outer lane on Harbor City Boulevard (x = -5.49m)
+                new Vector3[] { new Vector3(-5.49f, 0.15f, 200f), new Vector3(-5.49f, 0.15f, -15f), new Vector3(5.49f, 0.15f, -15f), new Vector3(5.49f, 0.15f, 200f) },
+                // East-West Market Cross Avenue loop (z = 68.34m eastbound / z = 75.66m westbound)
+                new Vector3[] { new Vector3(-84f, 0.15f, 68.34f), new Vector3(84f, 0.15f, 68.34f), new Vector3(84f, 0.15f, 75.66f), new Vector3(-84f, 0.15f, 75.66f) },
+                // East-West Industrial Cross Avenue loop (z = 148.34m / 155.66m)
+                new Vector3[] { new Vector3(-84f, 0.15f, 148.34f), new Vector3(84f, 0.15f, 148.34f), new Vector3(84f, 0.15f, 155.66f), new Vector3(-84f, 0.15f, 155.66f) }
+            };
+        }
+
+        private TrafficLightIntersection BuildTrafficIntersection(Transform parent, string name, Vector3 centerPos, Shader lit)
+        {
+            GameObject root = new GameObject(name);
+            root.transform.SetParent(parent, false);
+            root.transform.position = centerPos;
+
+            Material poleMat = CreateMat(lit, new Color(0.22f, 0.24f, 0.26f), 0.7f, 0.5f);
+            float corner = 11.8f; // Gives generous AASHTO turning clearance, while punishing sloppy tight cuts!
+
+            // 4 corner signal poles with overhead mast arms (real collider poles!)
+            Vector3[] corners = new Vector3[]
+            {
+                new Vector3(-corner, 0f, -corner),
+                new Vector3( corner, 0f, -corner),
+                new Vector3(-corner, 0f,  corner),
+                new Vector3( corner, 0f,  corner)
+            };
+
+            List<Renderer> nsLamps = new List<Renderer>();
+            List<Renderer> ewLamps = new List<Renderer>();
+
+            for (int i = 0; i < 4; i++)
+            {
+                CreateBlock($"TrafficSignalPole_{i}", root.transform, corners[i] + Vector3.up * 3.8f, new Vector3(0.42f, 7.6f, 0.42f), poleMat, true);
+            }
+
+            // Overhead signal indicator heads clearly visible from inside the cab
+            nsLamps.Add(CreateBlock("SignalHead_NS_North", root.transform, new Vector3(3.6f, 6.8f, corner), new Vector3(1.1f, 1.4f, 0.4f), poleMat, false).GetComponent<Renderer>());
+            nsLamps.Add(CreateBlock("SignalHead_NS_South", root.transform, new Vector3(-3.6f, 6.8f, -corner), new Vector3(1.1f, 1.4f, 0.4f), poleMat, false).GetComponent<Renderer>());
+            ewLamps.Add(CreateBlock("SignalHead_EW_East", root.transform, new Vector3(corner, 6.8f, -3.6f), new Vector3(0.4f, 1.4f, 1.1f), poleMat, false).GetComponent<Renderer>());
+            ewLamps.Add(CreateBlock("SignalHead_EW_West", root.transform, new Vector3(-corner, 6.8f, 3.6f), new Vector3(0.4f, 1.4f, 1.1f), poleMat, false).GetComponent<Renderer>());
+
+            TrafficLightIntersection sig = root.AddComponent<TrafficLightIntersection>();
+            sig.ConfigureLamps(nsLamps.ToArray(), ewLamps.ToArray(), stopRadius: 17f);
+            return sig;
+        }
+
+        private DockBayTrigger BuildDockBay(
+            Transform parent,
+            string depotName,
+            DockDifficulty difficulty,
+            Vector3 centerPos,
+            Quaternion rot,
+            float lengthMeters,
+            float widthMeters,
+            Shader lit)
+        {
+            GameObject root = new GameObject($"DockBay_{depotName}");
+            root.transform.SetParent(parent, false);
+            root.transform.position = centerPos;
+            root.transform.rotation = rot;
+
+            Material railMat = CreateMat(lit, Color.yellow, 0.1f, 0.5f);
+            Renderer leftRail = CreateBlock("GuideRail_Left", root.transform, new Vector3(-widthMeters * 0.5f, 0.08f, 0f), new Vector3(0.24f, 0.14f, lengthMeters), railMat, false).GetComponent<Renderer>();
+            Renderer rightRail = CreateBlock("GuideRail_Right", root.transform, new Vector3(widthMeters * 0.5f, 0.08f, 0f), new Vector3(0.24f, 0.14f, lengthMeters), railMat, false).GetComponent<Renderer>();
+            Renderer stopPlate = CreateBlock("DockStopLine", root.transform, new Vector3(0f, 0.08f, -lengthMeters * 0.5f), new Vector3(widthMeters, 0.16f, 0.35f), railMat, false).GetComponent<Renderer>();
+
+            DockBayTrigger dock = root.AddComponent<DockBayTrigger>();
+            dock.Configure(depotName, difficulty, new Renderer[] { leftRail, rightRail, stopPlate });
+            return dock;
         }
 
         private void SpawnSampleAutomatedCompanyRig(Shader lit)
@@ -129,7 +338,7 @@ namespace AmericanDiesel.Runtime.Bootstrap
             var fleetRecord = new OwnedFleetTruck
             {
                 FleetId = "RIG-002",
-                BuildConfig = TruckCatalog.GetHighwayPresets()[5],
+                BuildConfig = TruckCatalog.GetHighwayPresets()[6],
                 Status = FleetTruckStatus.AutomatedOnRoute,
                 AssignedDriverName = "Company Driver Mike",
                 ActiveOriginDepotId = "port_pier4",
@@ -141,89 +350,16 @@ namespace AmericanDiesel.Runtime.Bootstrap
             AutomatedFleetTruckAgent agent = aiRoot.AddComponent<AutomatedFleetTruckAgent>();
             agent.InitializeAgent(fleetRecord, new Vector3[]
             {
-                new Vector3(-48f, 0.2f, 65f),
-                new Vector3( 48f, 0.2f, 65f)
-            }, speedMps: 11.5f);
-        }
-
-        private void BuildCityToTimberWorld(Shader lit, List<Material> wettableAsphalt, out Transform deliveryBeacon)
-        {
-            GameObject worldRoot = new GameObject("CascadeCounty_VerticalSliceWorld");
-
-            Material asphaltMat = CreateMat(lit, new Color(0.18f, 0.19f, 0.21f), 0.05f, 0.22f);
-            wettableAsphalt.Add(asphaltMat);
-            Material gravelMat = CreateMat(lit, new Color(0.46f, 0.43f, 0.39f), 0.0f, 0.14f);
-            Material dirtMat = CreateMat(lit, new Color(0.36f, 0.25f, 0.16f), 0.0f, 0.12f);
-            Material mudMat = CreateMat(lit, new Color(0.21f, 0.14f, 0.09f), 0.05f, 0.55f);
-            Material grassMat = CreateMat(lit, new Color(0.18f, 0.31f, 0.16f), 0.0f, 0.12f);
-            Material buildingMat = CreateMat(lit, new Color(0.62f, 0.65f, 0.69f), 0.05f, 0.25f);
-            Material fuelCanopyMat = CreateMat(lit, new Color(0.84f, 0.18f, 0.14f), 0.15f, 0.50f);
-
-            // Base Rural Valley Ground
-            GameObject valley = CreateBlock("ValleyTerrainBase", worldRoot.transform, new Vector3(0f, -0.55f, 160f), new Vector3(500f, 1f, 650f), grassMat);
-            valley.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.LooseDirt, 0.3f);
-
-            // Zone 1: Harbor City Main Boulevard & Tight Warehouse Intersection (Asphalt)
-            GameObject cityRoad = CreateBlock("HarborCity_AsphaltBoulevard", worldRoot.transform, new Vector3(0f, 0f, 55f), new Vector3(22f, 0.2f, 160f), asphaltMat);
-            cityRoad.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.Asphalt, 0f);
-
-            GameObject crossStreet = CreateBlock("HarborCity_CrossStreet", worldRoot.transform, new Vector3(0f, 0.01f, 68f), new Vector3(110f, 0.2f, 18f), asphaltMat);
-            crossStreet.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.Asphalt, 0f);
-
-            // City Buildings & Retail / Warehouse Depots lining the intersection (creates realistic wide-turn challenge!)
-            CreateBlock("Harbor_GroceryStore_Dock", worldRoot.transform, new Vector3(-22f, 5f, 44f), new Vector3(16f, 10f, 22f), buildingMat);
-            CreateBlock("Harbor_ColdStorage_Warehouse", worldRoot.transform, new Vector3(26f, 6.5f, 38f), new Vector3(22f, 13f, 30f), buildingMat);
-            CreateBlock("IronWorks_HeavyEquipmentYard", worldRoot.transform, new Vector3(-28f, 4f, 94f), new Vector3(22f, 8f, 26f), buildingMat);
-
-            // Diesel Truck Stop Fueling Island (right side of Harbor City Boulevard)
-            GameObject fuelPad = CreateBlock("HarborDieselStop_Pad", worldRoot.transform, new Vector3(18f, 0.02f, 92f), new Vector3(14f, 0.2f, 24f), asphaltMat);
-            fuelPad.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.Asphalt, 0f);
-            CreateBlock("FuelCanopyRoof", worldRoot.transform, new Vector3(18f, 5.8f, 92f), new Vector3(12f, 0.6f, 18f), fuelCanopyMat);
-            CreateBlock("FuelPumpIsland", worldRoot.transform, new Vector3(22.5f, 1.1f, 92f), new Vector3(1.6f, 2.2f, 10f), CreateMat(lit, Color.white, 0.2f, 0.6f));
-
-            GameObject fuelTriggerGo = new GameObject("FuelStationTrigger");
-            fuelTriggerGo.transform.SetParent(worldRoot.transform);
-            fuelTriggerGo.transform.position = new Vector3(17.5f, 1.8f, 92f);
-            BoxCollider fuelCol = fuelTriggerGo.AddComponent<BoxCollider>();
-            fuelCol.isTrigger = true;
-            fuelCol.size = new Vector3(7.5f, 4f, 18f);
-            fuelTriggerGo.AddComponent<FuelStationZone>().Configure("Harbor City Diesel Stop", 4.15f);
-
-            // Zone 2: Industrial Sawmill Gravel Transition & Climbing Ramp (8% Grade!)
-            GameObject gravelRamp = CreateBlock("Sawmill_GravelClimbGrade", worldRoot.transform, new Vector3(0f, 3.6f, 178f), new Vector3(16f, 0.4f, 90f), gravelMat);
-            gravelRamp.transform.rotation = Quaternion.Euler(-4.8f, 0f, 0f);
-            gravelRamp.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.PackedGravel, 0.2f);
-
-            // Zone 3: Timber Ridge Muddy Logging Track (Deep Rutted Mud Pit!)
-            GameObject mudPit = CreateBlock("TimberRidge_DeepMudTrack", worldRoot.transform, new Vector3(0f, 7.2f, 262f), new Vector3(15f, 0.4f, 82f), mudMat);
-            mudPit.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.MudTrack, 0.85f);
-
-            // Zone 4: Steep Rocky Logging Descent & Landing Pad
-            GameObject dirtLanding = CreateBlock("TimberRidge_LoggingLanding", worldRoot.transform, new Vector3(0f, 7.2f, 340f), new Vector3(46f, 0.4f, 74f), dirtMat);
-            dirtLanding.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.LooseDirt, 0.35f);
-
-            // Pine Trees lining Timber Ridge rural track
-            Material trunkMat = CreateMat(lit, new Color(0.28f, 0.17f, 0.10f), 0f, 0.1f);
-            Material pineMat = CreateMat(lit, new Color(0.09f, 0.24f, 0.12f), 0f, 0.12f);
-            for (int i = 0; i < 16; i++)
-            {
-                float z = 148f + i * 14f;
-                float side = (i % 2 == 0) ? -14f : 14f;
-                float yBase = z < 220f ? Mathf.Lerp(0f, 7.2f, (z - 135f) / 85f) : 7.2f;
-                CreateBlock($"PineTrunk_{i}", worldRoot.transform, new Vector3(side, yBase + 3f, z), new Vector3(0.7f, 6f, 0.7f), trunkMat, withCollider: false);
-                CreateBlock($"PineCanopy_{i}", worldRoot.transform, new Vector3(side, yBase + 8f, z), new Vector3(4.5f, 6.5f, 4.5f), pineMat, withCollider: false);
-            }
-
-            // Delivery Beacon at Timber Ridge Logging Landing
-            GameObject beaconGo = CreateBlock("DeliveryZone_TimberLanding", worldRoot.transform, new Vector3(0f, 7.55f, 345f), new Vector3(12f, 0.3f, 18f),
-                CreateMat(lit, new Color(0.15f, 0.82f, 0.28f), 0.1f, 0.6f), withCollider: false);
-            deliveryBeacon = beaconGo.transform;
+                new Vector3(-76f, 0.2f, 148.34f),
+                new Vector3( 76f, 0.2f, 148.34f)
+            }, speedMps: 10.5f);
         }
 
         private void BuildPlayerTruck(
             Shader lit,
             Vector3 spawnPos,
             out TruckController truck,
+            out TruckDamageController damageCtrl,
             out ModularTruckAssembler assembler,
             out TruckMirrorRig mirrorRig,
             out Transform cabEyeAnchor,
@@ -235,7 +371,6 @@ namespace AmericanDiesel.Runtime.Bootstrap
             Rigidbody rb = root.AddComponent<Rigidbody>();
             rb.mass = 10200f;
 
-            // Main physics collider for chassis + cab
             BoxCollider chassisCol = root.AddComponent<BoxCollider>();
             chassisCol.center = new Vector3(0f, 1.35f, 0.3f);
             chassisCol.size = new Vector3(2.45f, 1.6f, 7.4f);
@@ -246,11 +381,9 @@ namespace AmericanDiesel.Runtime.Bootstrap
             Material redTowMat = CreateMat(lit, new Color(0.86f, 0.10f, 0.10f), 0.3f, 0.6f);
             Material amberMat = CreateMat(lit, new Color(1.0f, 0.68f, 0.05f), 0.2f, 0.85f);
 
-            // Frame rails & fifth wheel
-            CreateBlock("FrameRails", root.transform, new Vector3(0f, 0.85f, -0.2f), new Vector3(1.1f, 0.32f, 7.6f), darkFrameMat, withCollider: false);
-            GameObject fifthWheelGo = CreateBlock("FifthWheelPivot", root.transform, new Vector3(0f, 1.18f, -2.25f), new Vector3(1.1f, 0.16f, 1.1f), darkFrameMat, withCollider: false);
+            CreateBlock("FrameRails", root.transform, new Vector3(0f, 0.85f, -0.2f), new Vector3(1.1f, 0.32f, 7.6f), darkFrameMat, false);
+            GameObject fifthWheelGo = CreateBlock("FifthWheelPivot", root.transform, new Vector3(0f, 1.18f, -2.25f), new Vector3(1.1f, 0.16f, 1.1f), darkFrameMat, false);
 
-            // Long-Nose Hood, Cab, Fenders (primary paint)
             List<Renderer> primaryR = new List<Renderer>();
             List<Renderer> accentR = new List<Renderer>();
             List<Renderer> trimR = new List<Renderer>();
@@ -263,34 +396,26 @@ namespace AmericanDiesel.Runtime.Bootstrap
             primaryR.Add(CreateBlock("LeftFrontFender", root.transform, new Vector3(-1.05f, 1.28f, 2.45f), new Vector3(0.45f, 0.65f, 1.55f), darkFrameMat, false).GetComponent<Renderer>());
             primaryR.Add(CreateBlock("RightFrontFender", root.transform, new Vector3(1.05f, 1.28f, 2.45f), new Vector3(0.45f, 0.65f, 1.55f), darkFrameMat, false).GetComponent<Renderer>());
 
-            // Accent side stripe panels
             accentR.Add(CreateBlock("HoodStripeLeft", root.transform, new Vector3(-0.94f, 1.65f, 2.35f), new Vector3(0.05f, 0.32f, 2.2f), darkFrameMat, false).GetComponent<Renderer>());
             accentR.Add(CreateBlock("HoodStripeRight", root.transform, new Vector3(0.94f, 1.65f, 2.35f), new Vector3(0.05f, 0.32f, 2.2f), darkFrameMat, false).GetComponent<Renderer>());
 
-            // Iconic tall front radiator grille + side fuel tanks (trim material: Chrome vs Stealth Black vs Work Steel)
             trimR.Add(CreateBlock("RadiatorGrille", root.transform, new Vector3(0f, 1.62f, 3.56f), new Vector3(1.52f, 1.28f, 0.14f), darkFrameMat, false).GetComponent<Renderer>());
             trimR.Add(CreateBlock("FuelTankLeft", root.transform, new Vector3(-1.12f, 0.85f, -0.35f), new Vector3(0.58f, 0.58f, 2.15f), darkFrameMat, false).GetComponent<Renderer>());
             trimR.Add(CreateBlock("FuelTankRight", root.transform, new Vector3(1.12f, 0.85f, -0.35f), new Vector3(0.58f, 0.58f, 2.15f), darkFrameMat, false).GetComponent<Renderer>());
 
-            // Road Truck Modular Parts
+            // Road Modular Parts
             GameObject highRoofSleeper = CreateBlock("HighRoofAeroSleeper", root.transform, new Vector3(0f, 2.32f, -1.25f), new Vector3(2.38f, 2.45f, 1.85f), darkFrameMat, false);
             primaryR.Add(highRoofSleeper.GetComponent<Renderer>());
-
             GameObject flatTopSleeper = CreateBlock("FlatTopSleeper", root.transform, new Vector3(0f, 1.85f, -1.25f), new Vector3(2.36f, 1.55f, 1.85f), darkFrameMat, false);
             primaryR.Add(flatTopSleeper.GetComponent<Renderer>());
-
             GameObject dropVisor = CreateBlock("BowTieDropVisor", root.transform, new Vector3(0f, 2.52f, 1.38f), new Vector3(2.34f, 0.32f, 0.42f), darkFrameMat, false);
             trimR.Add(dropVisor.GetComponent<Renderer>());
-
             GameObject chromeFenders = CreateBlock("ChromeHalfFenders", root.transform, new Vector3(0f, 1.32f, -2.55f), new Vector3(2.48f, 0.18f, 2.6f), darkFrameMat, false);
             trimR.Add(chromeFenders.GetComponent<Renderer>());
-
             GameObject cabSkirts = CreateBlock("LowerCabSkirts", root.transform, new Vector3(0f, 0.62f, -0.15f), new Vector3(2.44f, 0.22f, 2.8f), darkFrameMat, false);
             accentR.Add(cabSkirts.GetComponent<Renderer>());
-
             GameObject chromeDropBumper = CreateBlock("DeepChromeDropBumper", root.transform, new Vector3(0f, 0.62f, 3.75f), new Vector3(2.44f, 0.66f, 0.36f), darkFrameMat, false);
             trimR.Add(chromeDropBumper.GetComponent<Renderer>());
-
             GameObject streetBumper = CreateBlock("ColorMatchedStreetBoxBumper", root.transform, new Vector3(0f, 0.66f, 3.74f), new Vector3(2.44f, 0.62f, 0.38f), darkFrameMat, false);
             primaryR.Add(streetBumper.GetComponent<Renderer>());
 
@@ -299,7 +424,7 @@ namespace AmericanDiesel.Runtime.Bootstrap
             trimR.Add(CreateBlock("StackL", tallRoadStacks.transform, new Vector3(-1.26f, 2.45f, -0.45f), new Vector3(0.22f, 3.1f, 0.22f), darkFrameMat, false).GetComponent<Renderer>());
             trimR.Add(CreateBlock("StackR", tallRoadStacks.transform, new Vector3(1.26f, 2.45f, -0.45f), new Vector3(0.22f, 3.1f, 0.22f), darkFrameMat, false).GetComponent<Renderer>());
 
-            // Dedicated Vocational Modular Parts
+            // Vocational Modular Parts
             GameObject steelTowPinBumper = new GameObject("HeavySteelTowPinBumper");
             steelTowPinBumper.transform.SetParent(root.transform, false);
             trimR.Add(CreateBlock("SteelBar", steelTowPinBumper.transform, new Vector3(0f, 0.96f, 3.78f), new Vector3(2.42f, 0.44f, 0.42f), darkFrameMat, false).GetComponent<Renderer>());
@@ -317,7 +442,6 @@ namespace AmericanDiesel.Runtime.Bootstrap
 
             GameObject headacheRack = CreateBlock("VocationalHeadacheRack", root.transform, new Vector3(0f, 2.15f, -0.78f), new Vector3(2.38f, 2.05f, 0.26f), darkFrameMat, false);
             trimR.Add(headacheRack.GetComponent<Renderer>());
-
             GameObject strobeBar = CreateBlock("AmberStrobeLightbar", root.transform, new Vector3(0f, 2.78f, 0.25f), new Vector3(1.45f, 0.22f, 0.34f), amberMat, false);
             Light strobeLight = strobeBar.AddComponent<Light>();
             strobeLight.type = LightType.Point;
@@ -327,13 +451,10 @@ namespace AmericanDiesel.Runtime.Bootstrap
 
             GameObject brushCage = CreateBlock("ForestryBrushCage", root.transform, new Vector3(0f, 2.70f, 1.15f), new Vector3(2.42f, 0.12f, 1.2f), darkFrameMat, false);
             trimR.Add(brushCage.GetComponent<Renderer>());
-
             GameObject dustSnorkel = CreateBlock("DustSnorkelPreCleaner", root.transform, new Vector3(1.18f, 2.08f, 1.48f), new Vector3(0.32f, 1.15f, 0.32f), darkFrameMat, false);
             trimR.Add(dustSnorkel.GetComponent<Renderer>());
-
             GameObject dumpBody = CreateBlock("QuarryDumpBody16Yd", root.transform, new Vector3(0f, 2.05f, -2.55f), new Vector3(2.42f, 1.55f, 4.35f), darkFrameMat, false);
             accentR.Add(dumpBody.GetComponent<Renderer>());
-
             GameObject selfLoaderBody = CreateBlock("SelfLoaderLogBunk", root.transform, new Vector3(0f, 1.85f, -2.55f), new Vector3(2.38f, 1.25f, 4.65f), CreateMat(lit, new Color(0.42f, 0.26f, 0.14f), 0f, 0.15f), false);
 
             GameObject workStacks = new GameObject("VocationalWorkStacks");
@@ -341,7 +462,6 @@ namespace AmericanDiesel.Runtime.Bootstrap
             trimR.Add(CreateBlock("WorkStackL", workStacks.transform, new Vector3(-1.24f, 2.35f, -0.58f), new Vector3(0.20f, 2.6f, 0.20f), darkFrameMat, false).GetComponent<Renderer>());
             trimR.Add(CreateBlock("WorkStackR", workStacks.transform, new Vector3(1.24f, 2.35f, -0.58f), new Vector3(0.20f, 2.6f, 0.20f), darkFrameMat, false).GetComponent<Renderer>());
 
-            // Headlights
             Light[] headLights = new Light[2];
             for (int i = 0; i < 2; i++)
             {
@@ -356,7 +476,7 @@ namespace AmericanDiesel.Runtime.Bootstrap
                 headLights[i] = hl;
             }
 
-            // First-Person Cab Interior Dashboard (Gauges, Steering Wheel, Wipers)
+            // First-Person Cab Interior Dashboard & Live Mirrors
             GameObject dashBase = CreateBlock("CabDashboard", root.transform, new Vector3(0f, 1.72f, 1.12f), new Vector3(2.15f, 0.42f, 0.56f), darkFrameMat, false);
             GameObject wheelHub = CreateBlock("InteriorSteeringWheel", root.transform, new Vector3(-0.52f, 1.88f, 0.85f), new Vector3(0.46f, 0.46f, 0.08f), darkFrameMat, false);
             GameObject speedNeedle = CreateBlock("DashSpeedNeedle", root.transform, new Vector3(-0.62f, 1.94f, 1.02f), new Vector3(0.02f, 0.14f, 0.02f), redTowMat, false);
@@ -368,7 +488,6 @@ namespace AmericanDiesel.Runtime.Bootstrap
             Renderer diffLamp = CreateBlock("DashDiffLamp", root.transform, new Vector3(-0.04f, 1.95f, 0.98f), new Vector3(0.05f, 0.05f, 0.03f), darkFrameMat, false).GetComponent<Renderer>();
             Renderer jakeLamp = CreateBlock("DashJakeLamp", root.transform, new Vector3(0.04f, 1.95f, 0.98f), new Vector3(0.05f, 0.05f, 0.03f), darkFrameMat, false).GetComponent<Renderer>();
 
-            // Physical Left & Right Side Mirrors with live RenderTexture Cameras!
             GameObject leftMirrorGlass = CreateBlock("LeftMirrorGlass", root.transform, new Vector3(-1.38f, 2.18f, 1.02f), new Vector3(0.24f, 0.48f, 0.04f), glassMat, false);
             leftMirrorGlass.transform.localRotation = Quaternion.Euler(0f, 18f, 0f);
             GameObject rightMirrorGlass = CreateBlock("RightMirrorGlass", root.transform, new Vector3(1.38f, 2.18f, 1.02f), new Vector3(0.24f, 0.48f, 0.04f), glassMat, false);
@@ -377,7 +496,6 @@ namespace AmericanDiesel.Runtime.Bootstrap
             Camera leftMirrorCam = CreateMirrorCamera("LeftMirrorCamera", root.transform, new Vector3(-1.44f, 2.18f, 0.95f), Quaternion.Euler(4f, 174f, 0f));
             Camera rightMirrorCam = CreateMirrorCamera("RightMirrorCamera", root.transform, new Vector3(1.44f, 2.18f, 0.95f), Quaternion.Euler(4f, -174f, 0f));
 
-            // Camera Anchors
             GameObject eyeGo = new GameObject("CabFirstPersonEyeAnchor");
             eyeGo.transform.SetParent(root.transform, false);
             eyeGo.transform.localPosition = new Vector3(-0.52f, 2.26f, 0.25f);
@@ -392,15 +510,14 @@ namespace AmericanDiesel.Runtime.Bootstrap
             comGo.transform.SetParent(root.transform, false);
             comGo.transform.localPosition = new Vector3(0f, 0.70f, 0.40f);
 
-            // 6 Multi-Axle WheelColliders (2 Steer + 4 Tandem Drive)
             Vector3[] wheelPositions = new Vector3[]
             {
-                new Vector3(-1.12f, 0.62f, 2.48f),  // Steer L
-                new Vector3( 1.12f, 0.62f, 2.48f),  // Steer R
-                new Vector3(-1.12f, 0.62f, -1.65f), // Rear Tandem 1 L
-                new Vector3( 1.12f, 0.62f, -1.65f), // Rear Tandem 1 R
-                new Vector3(-1.12f, 0.62f, -3.05f), // Rear Tandem 2 L
-                new Vector3( 1.12f, 0.62f, -3.05f)  // Rear Tandem 2 R
+                new Vector3(-1.12f, 0.62f, 2.48f),
+                new Vector3( 1.12f, 0.62f, 2.48f),
+                new Vector3(-1.12f, 0.62f, -1.65f),
+                new Vector3( 1.12f, 0.62f, -1.65f),
+                new Vector3(-1.12f, 0.62f, -3.05f),
+                new Vector3( 1.12f, 0.62f, -3.05f)
             };
 
             TruckWheelSlot[] wheelSlots = new TruckWheelSlot[6];
@@ -415,7 +532,6 @@ namespace AmericanDiesel.Runtime.Bootstrap
                 GameObject visGo = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
                 visGo.name = $"WheelVisual_{i}";
                 Destroy(visGo.GetComponent<Collider>());
-                visGo.transform.SetParent(root.transform, false);
                 visGo.transform.localScale = new Vector3(1.06f, 0.24f, 1.06f);
                 visGo.GetComponent<Renderer>().sharedMaterial = tireMat;
 
@@ -436,52 +552,24 @@ namespace AmericanDiesel.Runtime.Bootstrap
 
             truck = root.AddComponent<TruckController>();
             truck.ConfigureRuntimeParts(wheelSlots, comGo.transform, fifthWheelGo.transform, headLights, new Light[] { strobeLight });
+            damageCtrl = root.AddComponent<TruckDamageController>();
 
             TruckCabInteriorController interior = root.AddComponent<TruckCabInteriorController>();
             interior.ConfigureRuntimeCab(
-                truck,
-                wheelHub.transform,
-                speedNeedle.transform,
-                rpmNeedle.transform,
-                fuelNeedle.transform,
-                wiperL.transform,
-                wiperR.transform,
-                new Renderer[] { dashBase.GetComponent<Renderer>() },
-                lowFuelLamp,
-                diffLamp,
-                jakeLamp);
+                truck, wheelHub.transform, speedNeedle.transform, rpmNeedle.transform, fuelNeedle.transform,
+                wiperL.transform, wiperR.transform, new Renderer[] { dashBase.GetComponent<Renderer>() },
+                lowFuelLamp, diffLamp, jakeLamp);
 
             mirrorRig = root.AddComponent<TruckMirrorRig>();
-            mirrorRig.ConfigureRuntimeMirrors(
-                leftMirrorCam,
-                rightMirrorCam,
-                leftMirrorGlass.GetComponent<Renderer>(),
-                rightMirrorGlass.GetComponent<Renderer>());
+            mirrorRig.ConfigureRuntimeMirrors(leftMirrorCam, rightMirrorCam, leftMirrorGlass.GetComponent<Renderer>(), rightMirrorGlass.GetComponent<Renderer>());
 
             assembler = root.AddComponent<ModularTruckAssembler>();
             assembler.BindAllModularParts(
-                primaryR.ToArray(),
-                accentR.ToArray(),
-                trimR.ToArray(),
-                highRoofSleeper,
-                flatTopSleeper,
-                dropVisor,
-                chromeFenders,
-                cabSkirts,
-                chromeDropBumper,
-                streetBumper,
-                tallRoadStacks,
-                steelTowPinBumper,
-                bullbar,
-                winchBumper,
-                headacheRack,
-                strobeBar,
-                brushCage,
-                dustSnorkel,
-                dumpBody,
-                selfLoaderBody,
-                workStacks,
-                interior);
+                primaryR.ToArray(), accentR.ToArray(), trimR.ToArray(),
+                highRoofSleeper, flatTopSleeper, dropVisor, chromeFenders, cabSkirts,
+                chromeDropBumper, streetBumper, tallRoadStacks,
+                steelTowPinBumper, bullbar, winchBumper, headacheRack, strobeBar,
+                brushCage, dustSnorkel, dumpBody, selfLoaderBody, workStacks, interior);
         }
 
         private TrailerHitchController BuildMultiVariantTrailer(Shader lit, Vector3 spawnPos)
@@ -505,6 +593,12 @@ namespace AmericanDiesel.Runtime.Bootstrap
 
             CreateBlock("TrailerMainDeck", root.transform, new Vector3(0f, 1.15f, 0f), new Vector3(2.48f, 0.34f, 13.6f), steelMat, false);
 
+            // Physical Trailer Landing Gear Legs (lower when uncoupled, crank up when coupled!)
+            GameObject landingGear = new GameObject("TrailerLandingGearLegs");
+            landingGear.transform.SetParent(root.transform, false);
+            CreateBlock("LandingLeg_L", landingGear.transform, new Vector3(-0.88f, 0.55f, 3.6f), new Vector3(0.18f, 1.1f, 0.22f), steelMat, true);
+            CreateBlock("LandingLeg_R", landingGear.transform, new Vector3( 0.88f, 0.55f, 3.6f), new Vector3(0.18f, 1.1f, 0.22f), steelMat, true);
+
             GameObject dryVan = CreateBlock("DryVan53Body", root.transform, new Vector3(0f, 2.75f, 0f), new Vector3(2.55f, 2.85f, 13.5f), whiteBoxMat, false);
             GameObject reeferUnit = CreateBlock("ReeferCoolingUnit", root.transform, new Vector3(0f, 3.15f, 6.95f), new Vector3(1.85f, 1.45f, 0.55f), steelMat, false);
 
@@ -524,8 +618,8 @@ namespace AmericanDiesel.Runtime.Bootstrap
 
             GameObject heavyDeck = new GameObject("HeavyHaulLowboyCargo");
             heavyDeck.transform.SetParent(root.transform, false);
-            CreateBlock("MiningExcavatorBody", heavyDeck.transform, new Vector3(0f, 2.25f, -0.5f), new Vector3(2.85f, 1.95f, 5.4f), yellowEquipMat, false);
-            CreateBlock("MiningExcavatorBoom", heavyDeck.transform, new Vector3(0f, 3.15f, 2.8f), new Vector3(0.65f, 0.65f, 4.5f), yellowEquipMat, false);
+            CreateBlock("HeavyGenerator_Excavator", heavyDeck.transform, new Vector3(0f, 2.25f, -0.5f), new Vector3(2.85f, 1.95f, 5.4f), yellowEquipMat, false);
+            CreateBlock("HeavyBoomArm", heavyDeck.transform, new Vector3(0f, 3.15f, 2.8f), new Vector3(0.65f, 0.65f, 4.5f), yellowEquipMat, false);
 
             GameObject oversizeBanners = CreateBlock("OversizeLoadBanner", root.transform, new Vector3(0f, 1.42f, -7.1f), new Vector3(2.40f, 0.45f, 0.12f), bannerMat, false);
             GameObject jeepAndBooster = new GameObject("HeavyHaulJeepAndBooster");
@@ -571,17 +665,8 @@ namespace AmericanDiesel.Runtime.Bootstrap
 
             TrailerHitchController hitch = root.AddComponent<TrailerHitchController>();
             hitch.ConfigureRuntimeParts(
-                kingpinGo.transform,
-                tWheels,
-                tVis,
-                dryVan,
-                reeferUnit,
-                logGroup,
-                endDump,
-                heavyDeck,
-                oversizeBanners,
-                jeepAndBooster,
-                tanker);
+                kingpinGo.transform, tWheels, tVis,
+                dryVan, reeferUnit, logGroup, endDump, heavyDeck, oversizeBanners, jeepAndBooster, tanker, landingGear);
             return hitch;
         }
 

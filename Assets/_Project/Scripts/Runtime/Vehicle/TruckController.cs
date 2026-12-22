@@ -31,9 +31,9 @@ namespace AmericanDiesel.Runtime.Vehicle
         [SerializeField] private Light[] amberStrobeLights;
 
         [Header("Steering & Chassis Tuning")]
-        [SerializeField] private float lowSpeedMaxSteerAngle = 36f;
+        [SerializeField] private float lowSpeedMaxSteerAngle = 42f; // Tight urban alley backing & RGN cornering
         [SerializeField] private float highSpeedMaxSteerAngle = 14f;
-        [SerializeField] private float steeringResponseSpeed = 6.5f;
+        [SerializeField] private float steeringResponseSpeed = 7.8f;
         [SerializeField] private float antiRollForce = 28000f;
         [SerializeField] private float downforceFactor = 35f;
 
@@ -41,6 +41,7 @@ namespace AmericanDiesel.Runtime.Vehicle
         [SerializeField] private TruckBuildConfig buildConfig = new TruckBuildConfig();
 
         private Rigidbody _rb;
+        private TruckDamageController _damageController;
         private DrivetrainSimulation _drivetrain;
         private DrivetrainOutput _lastOutput;
         private SurfacePhysicsResult _currentSurfaceStats;
@@ -48,6 +49,7 @@ namespace AmericanDiesel.Runtime.Vehicle
 
         private float _steerInput;
         private float _smoothedSteer;
+        private float _currentSteerAngleDeg;
         private float _throttleInput;
         private float _brakeInput;
         private DriveMode _driveMode = DriveMode.DriveAuto;
@@ -55,11 +57,14 @@ namespace AmericanDiesel.Runtime.Vehicle
         private bool _parkingBrake;
         private bool _diffLockEngaged;
         private bool _awd6x6Engaged;
-        private bool _jakeBrakeEnabled = true;
+        private int _jakeBrakeStage = 2; // 0 = Off, 1 = Low, 2 = Med, 3 = Full 6-cyl
+        private bool _gearHoldEnabled;
+        private bool _lowReverseSelected = true;
         private bool _headlightsOn = true;
         private bool _strobesOn;
         private bool _wipersOn;
         private bool _tireChainsActive;
+        private float _attachedTrailerMassKg;
 
         public DrivetrainOutput Telemetry => _lastOutput;
         public SurfacePhysicsResult CurrentSurfaceStats => _currentSurfaceStats;
@@ -67,15 +72,19 @@ namespace AmericanDiesel.Runtime.Vehicle
         public DriveMode CurrentDriveMode => _driveMode;
         public TruckBuildConfig BuildConfig => buildConfig;
         public Transform FifthWheelPivot => fifthWheelPivot;
+        public bool IsAutomatedTransmission => _drivetrain == null || _drivetrain.Config.IsAutomatedTransmission;
+        public bool GearHoldEnabled => _gearHoldEnabled;
+        public int JakeBrakeStage => _jakeBrakeStage;
+        public bool JakeBrakeEnabled => _jakeBrakeStage > 0;
         public bool ParkingBrake => _parkingBrake;
         public bool DiffLockEngaged => _diffLockEngaged;
         public bool Awd6x6Engaged => _awd6x6Engaged;
-        public bool JakeBrakeEnabled => _jakeBrakeEnabled;
         public bool HeadlightsOn => _headlightsOn;
         public bool StrobesOn => _strobesOn;
         public bool WipersOn => _wipersOn;
         public bool TireChainsActive => _tireChainsActive;
         public float SmoothedSteer => _smoothedSteer;
+        public float CurrentSteerAngleDegrees => _currentSteerAngleDeg;
         public Rigidbody Body => _rb;
         public float FuelRemainingLiters => _drivetrain != null ? _drivetrain.FuelLiters : 0f;
         public float FuelCapacityLiters => _drivetrain != null ? _drivetrain.FuelCapacityLiters : 680f;
@@ -85,7 +94,13 @@ namespace AmericanDiesel.Runtime.Vehicle
         private void Awake()
         {
             _rb = GetComponent<Rigidbody>();
+            _damageController = GetComponent<TruckDamageController>();
             InitializeFromConfig(buildConfig);
+        }
+
+        public void SetAttachedTrailerMass(float trailerMassKg)
+        {
+            _attachedTrailerMassKg = Mathf.Max(0f, trailerMassKg);
         }
 
         public void ConfigureRuntimeParts(
@@ -120,12 +135,17 @@ namespace AmericanDiesel.Runtime.Vehicle
 
             var drivetrainConfig = new DrivetrainConfig
             {
+                Transmission = buildConfig.Transmission,
                 Horsepower = buildConfig.EngineHorsepower,
                 PeakTorqueNm = buildConfig.PeakTorqueNm,
-                FinalDriveRatio = buildConfig.DutyClass == TruckDutyClass.SevereVocational ? 4.30f : 3.55f,
+                FinalDriveRatio = buildConfig.DutyClass == TruckDutyClass.SevereVocational ? 4.10f : 3.55f,
                 FuelCapacityLiters = tankLiters
             };
             _drivetrain = new DrivetrainSimulation(drivetrainConfig);
+
+            _driveMode = drivetrainConfig.IsAutomatedTransmission ? DriveMode.DriveAuto : DriveMode.SequentialManual;
+            _requestedManualGear = 1;
+            _gearHoldEnabled = false;
 
             if (!buildConfig.SupportsAwd6x6) _awd6x6Engaged = false;
             if (!buildConfig.HasDiffLock) _diffLockEngaged = false;
@@ -143,16 +163,53 @@ namespace AmericanDiesel.Runtime.Vehicle
             _brakeInput = Mathf.Clamp01(brake);
         }
 
-        public void SetDriveMode(DriveMode mode) => _driveMode = mode;
+        public void SetDriveMode(DriveMode mode)
+        {
+            _driveMode = mode;
+            if (mode == DriveMode.DriveAuto) _gearHoldEnabled = false;
+        }
+
+        public void ToggleGearHold()
+        {
+            if (IsAutomatedTransmission)
+            {
+                _gearHoldEnabled = !_gearHoldEnabled;
+            }
+        }
 
         public void ShiftManualGear(int delta)
         {
-            _driveMode = DriveMode.SequentialManual;
-            _requestedManualGear = Mathf.Clamp(_requestedManualGear + delta, 1, 10);
+            int maxGear = _drivetrain != null ? _drivetrain.ForwardGearCount : 12;
+            if (_driveMode == DriveMode.Reverse && delta > 0)
+            {
+                _driveMode = IsAutomatedTransmission ? DriveMode.DriveAuto : DriveMode.SequentialManual;
+                _requestedManualGear = 1;
+                return;
+            }
+
+            if (IsAutomatedTransmission)
+            {
+                // On DT12 Automated, pressing +/- locks Gear Hold at the chosen gear!
+                int current = _drivetrain != null && _drivetrain.CurrentGear > 0 ? _drivetrain.CurrentGear : 1;
+                _requestedManualGear = Mathf.Clamp(current + delta, 1, maxGear);
+                _gearHoldEnabled = true;
+                _driveMode = DriveMode.SequentialManual;
+            }
+            else
+            {
+                _driveMode = DriveMode.SequentialManual;
+                _requestedManualGear = Mathf.Clamp(_requestedManualGear + delta, 1, maxGear);
+            }
         }
 
         public void ToggleParkingBrake() => _parkingBrake = !_parkingBrake;
-        public void ToggleJakeBrake() => _jakeBrakeEnabled = !_jakeBrakeEnabled;
+
+        public void CycleJakeBrakeStage()
+        {
+            _jakeBrakeStage = (_jakeBrakeStage + 1) % 4; // 0 -> 1 -> 2 -> 3 -> 0
+        }
+
+        public void ToggleJakeBrake() => CycleJakeBrakeStage();
         public void ToggleWipers() => _wipersOn = !_wipersOn;
         public void ToggleStrobes() => _strobesOn = !_strobesOn;
 
@@ -168,10 +225,7 @@ namespace AmericanDiesel.Runtime.Vehicle
 
         public void ToggleTireChains()
         {
-            if (buildConfig.DutyClass == TruckDutyClass.SevereVocational)
-            {
-                _tireChainsActive = !_tireChainsActive;
-            }
+            if (buildConfig.DutyClass == TruckDutyClass.SevereVocational) _tireChainsActive = !_tireChainsActive;
         }
 
         public void ToggleHeadlights()
@@ -180,15 +234,8 @@ namespace AmericanDiesel.Runtime.Vehicle
             ApplyHeadlights();
         }
 
-        public void AddFuelLiters(float liters)
-        {
-            _drivetrain?.AddFuel(liters);
-        }
-
-        public void RefuelFull()
-        {
-            _drivetrain?.RefuelFull();
-        }
+        public void AddFuelLiters(float liters) => _drivetrain?.AddFuel(liters);
+        public void RefuelFull() => _drivetrain?.RefuelFull();
 
         private void ApplySuspensionRideHeight()
         {
@@ -196,41 +243,24 @@ namespace AmericanDiesel.Runtime.Vehicle
             float suspDist;
             switch (buildConfig.SuspensionStance)
             {
-                case SuspensionStance.ShowLowered:
-                    suspDist = 0.14f;
-                    break;
-                case SuspensionStance.VocationalHighClearance:
-                    suspDist = 0.30f;
-                    break;
-                case SuspensionStance.LiftedForestryOffRoad:
-                    suspDist = 0.38f;
-                    break;
+                case SuspensionStance.ShowLowered: suspDist = 0.14f; break;
+                case SuspensionStance.VocationalHighClearance: suspDist = 0.30f; break;
+                case SuspensionStance.LiftedForestryOffRoad: suspDist = 0.38f; break;
                 case SuspensionStance.HighwayStandard:
-                default:
-                    suspDist = 0.22f;
-                    break;
+                default: suspDist = 0.22f; break;
             }
 
             for (int i = 0; i < wheels.Length; i++)
             {
-                if (wheels[i].Collider != null)
-                {
-                    wheels[i].Collider.suspensionDistance = suspDist;
-                }
+                if (wheels[i].Collider != null) wheels[i].Collider.suspensionDistance = suspDist;
             }
         }
 
         private void ApplyCenterOfMass()
         {
             if (_rb == null) return;
-            if (centerOfMassAnchor != null)
-            {
-                _rb.centerOfMass = transform.InverseTransformPoint(centerOfMassAnchor.position);
-            }
-            else
-            {
-                _rb.centerOfMass = new Vector3(0f, 0.72f, 0.45f);
-            }
+            if (centerOfMassAnchor != null) _rb.centerOfMass = transform.InverseTransformPoint(centerOfMassAnchor.position);
+            else _rb.centerOfMass = new Vector3(0f, 0.72f, 0.45f);
         }
 
         private void ApplyHeadlights()
@@ -244,7 +274,6 @@ namespace AmericanDiesel.Runtime.Vehicle
 
         private void Update()
         {
-            // Flash amber vocational/heavy-haul roof strobes when enabled
             if (amberStrobeLights != null && amberStrobeLights.Length > 0)
             {
                 bool flash = _strobesOn && (Mathf.FloorToInt(Time.time * 6f) % 2 == 0);
@@ -262,15 +291,21 @@ namespace AmericanDiesel.Runtime.Vehicle
             float dt = Time.fixedDeltaTime;
             float forwardSpeedMps = Vector3.Dot(_rb.linearVelocity, transform.forward);
 
+            bool precisionBackingMode = _driveMode == DriveMode.Reverse || _driveMode == DriveMode.LowRangeCrawler;
+            float shapedThrottle = BackingAndDockSimulation.ComputePrecisionThrottle(_throttleInput, precisionBackingMode);
+
             var input = new DrivetrainInput
             {
-                Throttle = _throttleInput,
+                Throttle = shapedThrottle,
                 Brake = _brakeInput,
                 Mode = _driveMode,
                 ParkingBrake = _parkingBrake,
-                JakeBrakeEnabled = _jakeBrakeEnabled,
+                GearHoldEnabled = _gearHoldEnabled,
+                JakeBrakeStage = _jakeBrakeStage,
                 RequestedManualGear = _requestedManualGear,
-                ForwardSpeedMps = forwardSpeedMps
+                LowReverseSelected = _lowReverseSelected,
+                ForwardSpeedMps = forwardSpeedMps,
+                GrossCombinationMassKg = _rb.mass + _attachedTrailerMassKg
             };
             _lastOutput = _drivetrain.Step(input, dt);
 
@@ -281,6 +316,7 @@ namespace AmericanDiesel.Runtime.Vehicle
             {
                 maxSteer *= 0.85f;
             }
+            _currentSteerAngleDeg = _smoothedSteer * maxSteer;
 
             int drivenWheelCount = 0;
             for (int i = 0; i < wheels.Length; i++)
@@ -289,7 +325,10 @@ namespace AmericanDiesel.Runtime.Vehicle
             }
             drivenWheelCount = Mathf.Max(1, drivenWheelCount);
 
-            float torquePerWheel = _lastOutput.TotalWheelDriveTorqueNm / drivenWheelCount;
+            if (_damageController == null) _damageController = GetComponent<TruckDamageController>();
+            float engineHealthMult = _damageController != null ? _damageController.EnginePowerMultiplier : 1.0f;
+
+            float torquePerWheel = (_lastOutput.TotalWheelDriveTorqueNm * engineHealthMult) / drivenWheelCount;
             float brakePerWheel = _lastOutput.TotalServiceBrakeTorqueNm / wheels.Length;
             float weatherWetness = WeatherManager.Instance != null ? WeatherManager.Instance.Wetness : 0f;
 
