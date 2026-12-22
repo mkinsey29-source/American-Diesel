@@ -5,15 +5,16 @@ using AmericanDiesel.Runtime.World;
 using AmericanDiesel.Runtime.Input;
 using AmericanDiesel.Runtime.CameraSystem;
 using AmericanDiesel.Runtime.Gameplay;
+using AmericanDiesel.Runtime.Character;
+using AmericanDiesel.Runtime.HQ;
 
 namespace AmericanDiesel.Runtime.UI
 {
     /// <summary>
-    /// Full Phase 2 Android Tablet 16:10 Landscape HUD for American Diesel.
-    /// Features per-transmission shifting (DT12 Automated + Gear Hold vs. Eaton 10/13/18-speed +/-),
-    /// 3-stage Jake Brake, Air Brake PSI + Low-Air/Spring-Brake warnings, physical 5th-wheel
-    /// COUPLE/UNCOUPLE button, precision backing steer-angle & kingpin-angle bar, live 3D dock alignment
-    /// guidance, 6-zone damage & curb-hit callouts, diesel pump button, live mirrors, and Photo Studio UI.
+    /// Full Android Tablet & Steam PC HUD for American Diesel.
+    /// Features per-transmission shifting, 3-stage Jake Brake, Air Brake PSI, physical 5th-wheel
+    /// coupling, precision backing telemetry, live 3D dock alignment, 6-zone damage callouts,
+    /// diesel pumping, STEP OUT on-foot walking, regional sector display, live mirrors, and Photo Studio UI.
     /// </summary>
     public class TabletHudController : MonoBehaviour
     {
@@ -27,6 +28,9 @@ namespace AmericanDiesel.Runtime.UI
         [SerializeField] private PhotoModeStudioController photoStudio;
         [SerializeField] private AmericanDiesel.Runtime.Audio.DieselEngineAudioController dieselAudio;
         [SerializeField] private TruckDamageController damageController;
+        [SerializeField] private CabEntryExitController cabEntryExit;
+        [SerializeField] private HqDispatchAndShopUi hqUi;
+        [SerializeField] private WorldSectorStreamer sectorStreamer;
 
         private readonly DownhillStabilitySimulation _downhillSim = new DownhillStabilitySimulation();
         private DownhillStabilityOutput _downhillTelemetry;
@@ -58,7 +62,10 @@ namespace AmericanDiesel.Runtime.UI
             JobSessionController targetJobs,
             PhotoModeStudioController targetPhotoStudio = null,
             AmericanDiesel.Runtime.Audio.DieselEngineAudioController targetDieselAudio = null,
-            TruckDamageController targetDamage = null)
+            TruckDamageController targetDamage = null,
+            CabEntryExitController targetCabExit = null,
+            HqDispatchAndShopUi targetHqUi = null,
+            WorldSectorStreamer targetStreamer = null)
         {
             truck = targetTruck;
             trailer = targetTrailer;
@@ -70,6 +77,9 @@ namespace AmericanDiesel.Runtime.UI
             photoStudio = targetPhotoStudio;
             dieselAudio = targetDieselAudio;
             damageController = targetDamage != null ? targetDamage : (targetTruck != null ? targetTruck.GetComponent<TruckDamageController>() : null);
+            cabEntryExit = targetCabExit;
+            hqUi = targetHqUi;
+            sectorStreamer = targetStreamer;
         }
 
         private void FixedUpdate()
@@ -135,6 +145,11 @@ namespace AmericanDiesel.Runtime.UI
         private void OnGUI()
         {
             if (truck == null) return;
+            // Hide driving HUD cleanly when walking on foot around the HQ Yard or using Office/Shop modals
+            if ((cabEntryExit != null && cabEntryExit.IsOnFoot) || (hqUi != null && hqUi.IsModalOpen))
+            {
+                return;
+            }
             if (cameraRig != null && cameraRig.CurrentMode == TruckCameraMode.ShowTruckPhotoCam)
             {
                 EnsureStyles();
@@ -176,8 +191,7 @@ namespace AmericanDiesel.Runtime.UI
             string transTag = truck.BuildConfig.Transmission == TransmissionType.DetroitDT12Automated ? "DT12 AUTO" :
                               truck.BuildConfig.Transmission == TransmissionType.Eaton18SpeedHeavyManual ? "EATON 18-SPD" :
                               truck.BuildConfig.Transmission == TransmissionType.Eaton13SpeedManual ? "EATON 13-SPD" : "EATON 10-SPD";
-            string surfaceName = truck.DominantSurface.ToString().ToUpperInvariant();
-            string weatherName = WeatherManager.Instance != null ? WeatherManager.Instance.CurrentWeather.ToString() : "Clear";
+            string sectorTag = sectorStreamer != null ? sectorStreamer.CurrentSectorLabel : "Harbor City";
 
             string jobLine = "Free Roam";
             if (jobSession != null && jobSession.ActiveContract != null)
@@ -191,30 +205,39 @@ namespace AmericanDiesel.Runtime.UI
             float fuelPct = truck.FuelNormalized * 100f;
             float dmgPct = damageController != null ? damageController.OverallTractorDamage * 100f : 0f;
 
-            GUI.Label(new Rect(20f, 12f, w * 0.56f, 26f * scale),
-                $"[{dutyTag} | {transTag}] {truck.BuildConfig.PresetName}  |  ${cash:N0}  |  Fuel {fuelPct:0}%  |  Air {t.AirPressurePsi:0} PSI  |  Dmg {dmgPct:0}%",
+            GUI.Label(new Rect(20f, 12f, w * 0.50f, 26f * scale),
+                $"[{dutyTag} | {transTag}] ${cash:N0} | Fuel {fuelPct:0}% | Air {t.AirPressurePsi:0} PSI | Dmg {dmgPct:0}%",
                 _labelStyle);
-            GUI.Label(new Rect(20f, 38f * scale, w * 0.58f, 24f * scale),
-                $"{jobLine}  |  {surfaceName} (Grip {truck.CurrentSurfaceStats.ForwardGrip:0.00})  |  {weatherName}",
+            GUI.Label(new Rect(20f, 38f * scale, w * 0.52f, 24f * scale),
+                $"{sectorTag}  |  {jobLine}",
                 _labelStyle);
 
-            float btnW = 96f * scale;
+            float btnW = 86f * scale;
             float btnH = 44f * scale;
             float x = w - 18f;
 
             x -= btnW;
             if (GUI.Button(new Rect(x, 18f, btnW, btnH), $"CAM: {GetShortCamName()}", _buttonStyle)) cameraRig?.CycleCameraMode();
 
-            x -= btnW + 6f;
-            if (GUI.Button(new Rect(x, 18f, btnW, btnH), _showPipMirrors ? "MIRROR ON" : "MIRROR OFF", _showPipMirrors ? _activeButtonStyle : _buttonStyle))
+            x -= btnW + 5f;
+            if (GUI.Button(new Rect(x, 18f, btnW, btnH), "STEP OUT", _greenButtonStyle))
+            {
+                if (cabEntryExit != null && !cabEntryExit.TryExitCab())
+                {
+                    jobSession?.ShowToast("Stop your rig completely before stepping out of the cab!", 3f);
+                }
+            }
+
+            x -= btnW + 5f;
+            if (GUI.Button(new Rect(x, 18f, btnW, btnH), _showPipMirrors ? "MIRRORS" : "NO MIRR", _showPipMirrors ? _activeButtonStyle : _buttonStyle))
             {
                 _showPipMirrors = !_showPipMirrors;
             }
 
-            x -= btnW + 6f;
+            x -= btnW + 5f;
             if (GUI.Button(new Rect(x, 18f, btnW, btnH), "WEATHER", _buttonStyle)) WeatherManager.Instance?.CycleWeather();
 
-            x -= btnW + 6f;
+            x -= btnW + 5f;
             if (GUI.Button(new Rect(x, 18f, btnW, btnH), "NEXT RIG", _buttonStyle))
             {
                 if (assembler != null)
@@ -224,7 +247,7 @@ namespace AmericanDiesel.Runtime.UI
                 }
             }
 
-            x -= btnW + 6f;
+            x -= btnW + 5f;
             if (GUI.Button(new Rect(x, 18f, btnW, btnH), "NEXT LOAD", _buttonStyle)) jobSession?.CycleContract();
 
             if (jobSession != null && !string.IsNullOrEmpty(jobSession.StatusToast))

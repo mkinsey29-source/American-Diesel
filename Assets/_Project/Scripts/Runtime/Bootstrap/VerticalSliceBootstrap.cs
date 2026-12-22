@@ -8,15 +8,17 @@ using AmericanDiesel.Runtime.CameraSystem;
 using AmericanDiesel.Runtime.UI;
 using AmericanDiesel.Runtime.Gameplay;
 using AmericanDiesel.Runtime.Traffic;
+using AmericanDiesel.Runtime.Character;
+using AmericanDiesel.Runtime.HQ;
 
 namespace AmericanDiesel.Runtime.Bootstrap
 {
     /// <summary>
-    /// Pacific Northwest Cascade County Vertical Slice & Phase 2 City Builder.
-    /// Builds AASHTO-scaled 4-lane Harbor City boulevards, 2 working 4-way traffic signal intersections,
-    /// lane-aware AI traffic, raised city curbs, diesel fueling stop, 4 distinct loading docks
-    /// (Tight Urban Alley, Standard 90 Warehouse, Oversize RGN Staging Pad, Timber Ridge Mud Landing),
-    /// live automated company fleet truck, and a fully equipped Road/Vocational semi-truck.
+    /// Pacific Northwest Cascade County Vertical Slice & Phase 3 Regional/HQ Bootstrap.
+    /// Builds the Company HQ (Walk-In Dispatch Office, 2-Bay Drive-In Customization Shop,
+    /// Outdoor Fleet Parking Yard), AASHTO-scaled Harbor City boulevards with 4-way signals
+    /// and AI traffic, 4 realistic docks, 1 km regional sector streamer (16x16 km twin-metro),
+    /// first-person on-foot walking, and a fully equipped Road/Vocational semi-truck.
     /// </summary>
     public class VerticalSliceBootstrap : MonoBehaviour
     {
@@ -55,16 +57,21 @@ namespace AmericanDiesel.Runtime.Bootstrap
             Vector3[][] cityTrafficLoops;
             BuildPacificNorthwestWorld(urpLit, wettableAsphalt, out dockBays, out signals, out cityTrafficLoops);
 
-            // 3. Build Playable American Truck (with Damage Model, Cab Interior, Live Side Mirrors, and Road+Vocational Parts)
+            // 2B. Build Physical Company HQ Compound (Outdoor Fleet Yard, Drive-In Shop Bays, Walk-In Dispatch Office)
+            GameObject hqWorldAnchor = new GameObject("CompanyHQ_CompoundAnchor");
+            CompanyHqReferences hqRefs = CompanyHqBuilder.BuildCompanyHqCompound(hqWorldAnchor.transform, new Vector3(-50f, 0f, -8f), urpLit);
+
+            // 3. Build Playable American Truck spawned in HQ Yard facing the exit onto Harbor City Boulevard!
             TruckController truck;
             TruckDamageController damageCtrl;
             ModularTruckAssembler assembler;
             TruckMirrorRig mirrorRig;
             Transform cabEyeAnchor;
             Transform hoodCamAnchor;
+            Vector3 truckSpawn = hqRefs.PlayerTruckSpawnPoint != null ? hqRefs.PlayerTruckSpawnPoint.position : new Vector3(3.66f, 1.35f, 8f);
             BuildPlayerTruck(
                 urpLit,
-                new Vector3(3.66f, 1.35f, 8f), // Right northbound lane of 4-lane Harbor City Blvd!
+                truckSpawn,
                 out truck,
                 out damageCtrl,
                 out assembler,
@@ -72,8 +79,14 @@ namespace AmericanDiesel.Runtime.Bootstrap
                 out cabEyeAnchor,
                 out hoodCamAnchor);
 
+            // Attach an on-foot cab door interactable so the walking driver can climb right back in!
+            GameObject cabDoorSpot = new GameObject("Socket_CabDoorInteract");
+            cabDoorSpot.transform.SetParent(truck.transform, false);
+            cabDoorSpot.transform.localPosition = new Vector3(-1.55f, 1.25f, 0.35f);
+            cabDoorSpot.AddComponent<HqInteractableTerminal>().Configure(HqTerminalType.TruckCabDoor, "Enter Truck Cab");
+
             // 4. Build Articulated Multi-Variant Semi-Trailer (with visual Landing Gear legs for physical coupling!)
-            TrailerHitchController trailer = BuildMultiVariantTrailer(urpLit, new Vector3(3.66f, 1.35f, -5f));
+            TrailerHitchController trailer = BuildMultiVariantTrailer(urpLit, truckSpawn + new Vector3(0f, 0f, -13f));
             damageCtrl.BindTrailer(trailer);
 
             // 5. Dynamic Pacific Northwest Weather + Rain Particles
@@ -112,20 +125,34 @@ namespace AmericanDiesel.Runtime.Bootstrap
             assembler.ApplyBuild(initialList[0], truck);
             jobs.BindSession(truck, trailer, dockBays, damageCtrl);
 
-            // 8. Android Tablet Input & Full Telemetry HUD
-            GameObject uiGo = new GameObject("AndroidTabletSystems");
+            // 8. On-Foot Walking Driver + Cab Entry/Exit + HQ Dispatch & Drive-In Shop UI
+            GameObject driverGo = new GameObject("OnFootDriverCharacter");
+            FirstPersonDriverController walkingDriver = driverGo.AddComponent<FirstPersonDriverController>();
+
+            GameObject uiGo = new GameObject("AndroidTabletAndSteamSystems");
             TabletInputManager inputMgr = uiGo.AddComponent<TabletInputManager>();
             inputMgr.BindTruck(truck);
 
-            TabletHudController hud = uiGo.AddComponent<TabletHudController>();
-            hud.BindSystems(truck, trailer, assembler, mirrorRig, inputMgr, camRig, jobs, photoStudio, dieselAudio, damageCtrl);
+            CabEntryExitController cabEntryExit = uiGo.AddComponent<CabEntryExitController>();
+            cabEntryExit.Configure(truck, walkingDriver, camRig, inputMgr, mainCam);
 
-            // 9. Spawn Harbor City AI Traffic Fleet (obeys 4-way lights & yields for wide turns/backing!)
+            HqDispatchAndShopUi hqUi = uiGo.AddComponent<HqDispatchAndShopUi>();
+            hqUi.Bind(truck, assembler, damageCtrl, jobs, cabEntryExit, hqRefs);
+
+            // 9. Regional 16x16 km 1-km Sector World Streamer (Steam PC vs. Android Tablet profiles)
+            GameObject streamerGo = new GameObject("RegionalWorldSectorStreamer");
+            WorldSectorStreamer sectorStreamer = streamerGo.AddComponent<WorldSectorStreamer>();
+            sectorStreamer.Initialize(truck.transform);
+
+            TabletHudController hud = uiGo.AddComponent<TabletHudController>();
+            hud.BindSystems(truck, trailer, assembler, mirrorRig, inputMgr, camRig, jobs, photoStudio, dieselAudio, damageCtrl, cabEntryExit, hqUi, sectorStreamer);
+
+            // 10. Spawn Harbor City AI Traffic Fleet (obeys 4-way lights & yields for wide turns/backing!)
             GameObject trafficGo = new GameObject("HarborCityTrafficManager");
             CityTrafficManager trafficMgr = trafficGo.AddComponent<CityTrafficManager>();
             trafficMgr.SpawnCityTrafficFleet(urpLit, signals, cityTrafficLoops);
 
-            // 10. Spawn Live Automated Company Fleet Rig (your custom Peterman 389 hauling a 53' Reefer!)
+            // 11. Spawn Live Automated Company Fleet Rig (your custom Peterman 389 hauling a 53' Reefer!)
             SpawnSampleAutomatedCompanyRig(urpLit);
         }
 
