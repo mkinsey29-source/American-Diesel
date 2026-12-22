@@ -50,12 +50,13 @@ namespace AmericanDiesel.Runtime.Bootstrap
                 sun.shadows = LightShadows.Soft;
             }
 
-            // 2. Build AASHTO-Scaled Pacific Northwest Harbor City + Rural Timber Ridge + Working Traffic Signals & Docks
+            // 2. Build AASHTO-Scaled Pacific Northwest Harbor City + 4 Detailed Rural Backcountry Zones
             List<Material> wettableAsphalt = new List<Material>();
             DockBayTrigger[] dockBays;
             TrafficLightIntersection[] signals;
             Vector3[][] cityTrafficLoops;
-            BuildPacificNorthwestWorld(urpLit, wettableAsphalt, out dockBays, out signals, out cityTrafficLoops);
+            Transform[] safeRecoveryTurnouts;
+            BuildPacificNorthwestWorld(urpLit, wettableAsphalt, out dockBays, out signals, out cityTrafficLoops, out safeRecoveryTurnouts);
 
             // 2B. Build Physical Company HQ Compound (Outdoor Fleet Yard, Drive-In Shop Bays, Walk-In Dispatch Office)
             GameObject hqWorldAnchor = new GameObject("CompanyHQ_CompoundAnchor");
@@ -115,7 +116,7 @@ namespace AmericanDiesel.Runtime.Bootstrap
                 truck.gameObject.AddComponent<AmericanDiesel.Runtime.Audio.DieselEngineAudioController>();
             dieselAudio.BindTruck(truck);
 
-            // 7. Job Session Controller with 4 Realistic Loading Docks
+            // 7. Job Session Controller with All 7 Urban & Rural Docks
             GameObject jobGo = new GameObject("JobSessionController");
             JobSessionController jobs = jobGo.AddComponent<JobSessionController>();
 
@@ -133,6 +134,9 @@ namespace AmericanDiesel.Runtime.Bootstrap
             TabletInputManager inputMgr = uiGo.AddComponent<TabletInputManager>();
             inputMgr.BindTruck(truck);
 
+            TruckRolloverAndWinchController rolloverWinch = truck.gameObject.AddComponent<TruckRolloverAndWinchController>();
+            rolloverWinch.Configure(trailer, inputMgr, safeRecoveryTurnouts);
+
             CabEntryExitController cabEntryExit = uiGo.AddComponent<CabEntryExitController>();
             cabEntryExit.Configure(truck, walkingDriver, camRig, inputMgr, mainCam);
 
@@ -145,7 +149,7 @@ namespace AmericanDiesel.Runtime.Bootstrap
             sectorStreamer.Initialize(truck.transform);
 
             TabletHudController hud = uiGo.AddComponent<TabletHudController>();
-            hud.BindSystems(truck, trailer, assembler, mirrorRig, inputMgr, camRig, jobs, photoStudio, dieselAudio, damageCtrl, cabEntryExit, hqUi, sectorStreamer);
+            hud.BindSystems(truck, trailer, assembler, mirrorRig, inputMgr, camRig, jobs, photoStudio, dieselAudio, damageCtrl, cabEntryExit, hqUi, sectorStreamer, rolloverWinch);
 
             // 10. Spawn Harbor City AI Traffic Fleet (obeys 4-way lights & yields for wide turns/backing!)
             GameObject trafficGo = new GameObject("HarborCityTrafficManager");
@@ -161,7 +165,8 @@ namespace AmericanDiesel.Runtime.Bootstrap
             List<Material> wettableAsphalt,
             out DockBayTrigger[] dockBays,
             out TrafficLightIntersection[] intersections,
-            out Vector3[][] trafficLoops)
+            out Vector3[][] trafficLoops,
+            out Transform[] safeRecoveryTurnouts)
         {
             GameObject worldRoot = new GameObject("CascadeCounty_PacificNorthwest");
 
@@ -248,33 +253,14 @@ namespace AmericanDiesel.Runtime.Bootstrap
             DockBayTrigger dockHeavyHaul = BuildDockBay(worldRoot.transform, "IronWorks Oversize RGN Staging Pad", DockDifficulty.HeavyHaulOversizePad,
                 new Vector3(-44f, 0.14f, 112f), Quaternion.Euler(0f, 90f, 0f), 22.0f, 4.6f, lit);
 
-            // === RURAL PACIFIC NORTHWEST TRANSITION: SAWMILL GRAVEL CLIMB -> TIMBER RIDGE MUD LOGGING TRACK ===
-            GameObject gravelClimb = CreateBlock("Sawmill_GravelMountainGrade", worldRoot.transform, new Vector3(0f, 4.2f, 258f), new Vector3(16f, 0.4f, 94f), gravelMat);
-            gravelClimb.transform.rotation = Quaternion.Euler(-5.2f, 0f, 0f);
-            gravelClimb.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.PackedGravel, 0.2f);
+            // === 4 DETAILED PACIFIC NORTHWEST RURAL BACKCOUNTRY ZONES ===
+            // (Cascade Sawmill, Timber Ridge Off-Camber Mud & Narrow Plank Bridge, Redrock Quarry Switchbacks, River Valley Flooded Creek Ford)
+            RuralBackcountryBuildResult rural = RuralBackcountryBuilder.BuildPacificNorthwestRuralZones(worldRoot.transform, lit);
+            safeRecoveryTurnouts = rural.SafeRecoveryTurnouts;
 
-            GameObject mudPit = CreateBlock("TimberRidge_DeepMudLoggingTrack", worldRoot.transform, new Vector3(0f, 8.4f, 346f), new Vector3(15f, 0.4f, 86f), mudMat);
-            mudPit.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.MudTrack, 0.88f);
-
-            GameObject loggingPad = CreateBlock("TimberRidge_ClearCutLanding", worldRoot.transform, new Vector3(0f, 8.4f, 432f), new Vector3(52f, 0.4f, 88f), dirtMat);
-            loggingPad.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.LooseDirt, 0.35f);
-
-            DockBayTrigger dockTimberLanding = BuildDockBay(worldRoot.transform, "Timber Ridge Logging Landing", DockDifficulty.EasyPullThrough,
-                new Vector3(0f, 8.66f, 438f), Quaternion.identity, 16.0f, 5.0f, lit);
-
-            // Tall Pacific Northwest Douglas Fir Evergreens lining the rural climb & logging camp
-            Material trunkMat = CreateMat(lit, new Color(0.26f, 0.16f, 0.09f), 0f, 0.1f);
-            Material pineMat = CreateMat(lit, new Color(0.07f, 0.22f, 0.11f), 0f, 0.12f);
-            for (int i = 0; i < 20; i++)
-            {
-                float z = 216f + i * 13f;
-                float side = (i % 2 == 0) ? -14.5f : 14.5f;
-                float yBase = z < 304f ? Mathf.Lerp(0f, 8.4f, (z - 212f) / 92f) : 8.4f;
-                CreateBlock($"PNW_FirTrunk_{i}", worldRoot.transform, new Vector3(side, yBase + 3.5f, z), new Vector3(0.75f, 7f, 0.75f), trunkMat, false);
-                CreateBlock($"PNW_FirCanopy_{i}", worldRoot.transform, new Vector3(side, yBase + 9.2f, z), new Vector3(4.8f, 7.5f, 4.8f), pineMat, false);
-            }
-
-            dockBays = new DockBayTrigger[] { dockTightAlley, dockWarehouse90, dockHeavyHaul, dockTimberLanding };
+            List<DockBayTrigger> combinedDocks = new List<DockBayTrigger> { dockTightAlley, dockWarehouse90, dockHeavyHaul };
+            if (rural.RuralDocks != null) combinedDocks.AddRange(rural.RuralDocks);
+            dockBays = combinedDocks.ToArray();
 
             // Realistic Multi-Lane City AI Traffic Loops aligned to 3.66m US lanes!
             trafficLoops = new Vector3[][]

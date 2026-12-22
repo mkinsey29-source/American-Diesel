@@ -31,6 +31,7 @@ namespace AmericanDiesel.Runtime.UI
         [SerializeField] private CabEntryExitController cabEntryExit;
         [SerializeField] private HqDispatchAndShopUi hqUi;
         [SerializeField] private WorldSectorStreamer sectorStreamer;
+        [SerializeField] private TruckRolloverAndWinchController rolloverWinch;
 
         private readonly DownhillStabilitySimulation _downhillSim = new DownhillStabilitySimulation();
         private DownhillStabilityOutput _downhillTelemetry;
@@ -40,6 +41,7 @@ namespace AmericanDiesel.Runtime.UI
         private float _uiBrake;
         private bool _uiTrolleySpike;
         private bool _uiAirHorn;
+        private bool _uiWinchPull;
         private bool _showPipMirrors = true;
         private bool _isPumpingFuel;
         private float _currentKingpinAngleDeg;
@@ -65,7 +67,8 @@ namespace AmericanDiesel.Runtime.UI
             TruckDamageController targetDamage = null,
             CabEntryExitController targetCabExit = null,
             HqDispatchAndShopUi targetHqUi = null,
-            WorldSectorStreamer targetStreamer = null)
+            WorldSectorStreamer targetStreamer = null,
+            TruckRolloverAndWinchController targetRolloverWinch = null)
         {
             truck = targetTruck;
             trailer = targetTrailer;
@@ -80,6 +83,7 @@ namespace AmericanDiesel.Runtime.UI
             cabEntryExit = targetCabExit;
             hqUi = targetHqUi;
             sectorStreamer = targetStreamer;
+            rolloverWinch = targetRolloverWinch;
         }
 
         private void FixedUpdate()
@@ -125,6 +129,7 @@ namespace AmericanDiesel.Runtime.UI
         {
             if (inputManager != null) inputManager.SetTouchInputs(_uiSteer, _uiThrottle, _uiBrake, _uiTrolleySpike);
             if (dieselAudio != null) dieselAudio.SetAirHornHeld(_uiAirHorn);
+            if (rolloverWinch != null) rolloverWinch.SetWinchPullHeld(_uiWinchPull);
 
             if (_isPumpingFuel && FuelStationZone.ActiveStation != null && FuelStationZone.ActiveStation.IsTruckReadyToFuel)
             {
@@ -139,6 +144,7 @@ namespace AmericanDiesel.Runtime.UI
             _uiBrake = 0f;
             _uiTrolleySpike = false;
             _uiAirHorn = false;
+            _uiWinchPull = false;
             _isPumpingFuel = false;
         }
 
@@ -437,6 +443,33 @@ namespace AmericanDiesel.Runtime.UI
                         }
                     }
                 }
+                promptY -= 52f * scale;
+            }
+
+            // Rural Hydraulic Winch Pull button when a sturdy pine tree / steel piling / quarry bollard is within 32m!
+            if (rolloverWinch != null && rolloverWinch.HasAnchorInRange)
+            {
+                float ww = 340f * scale;
+                string lbl = $"HOLD WINCH [V] -> {rolloverWinch.NearestAnchor.AnchorLabel} ({rolloverWinch.NearestAnchorDistance:0}m)";
+                if (GUI.RepeatButton(new Rect((w - ww) * 0.5f, promptY, ww, 44f * scale), lbl, _activeButtonStyle))
+                {
+                    _uiWinchPull = true;
+                }
+                promptY -= 50f * scale;
+            }
+
+            // Heavy Wrecker Recovery when rolled over on a switchback or hopelessly bogged down in deep mud!
+            if (rolloverWinch != null && (rolloverWinch.State.IsRolledOver || rolloverWinch.State.IsBoggedDownStuck))
+            {
+                float rw = 360f * scale;
+                string cause = rolloverWinch.State.IsRolledOver ? "RIG ROLLED OVER!" : "BOGGED DOWN IN MUD!";
+                if (GUI.Button(new Rect((w - rw) * 0.5f, promptY, rw, 50f * scale),
+                    $"{cause} CALL HEAVY WRECKER (${RolloverAndRecoverySimulation.HeavyWreckerRecoveryFeeUsd})", _warnButtonStyle))
+                {
+                    jobSession?.Economy?.TrySpendCash(RolloverAndRecoverySimulation.HeavyWreckerRecoveryFeeUsd);
+                    rolloverWinch.ExecuteHeavyWreckerRecovery();
+                    jobSession?.ShowToast("Heavy Wrecker recovered your rig to the nearest solid rural turnout!", 4.5f);
+                }
             }
         }
 
@@ -447,6 +480,11 @@ namespace AmericanDiesel.Runtime.UI
             float warnH = 30f * scale;
             float x = (w - warnW) * 0.5f;
 
+            if (rolloverWinch != null && rolloverWinch.State.IsTipWarning)
+            {
+                GUI.Box(new Rect(x, y, warnW, warnH), $"ROLLOVER RISK! TILT {rolloverWinch.State.PeakRollDegrees:0}° — COUNTER-STEER & SLOW!", _warnButtonStyle);
+                y += warnH + 6f;
+            }
             if (damageController != null && !string.IsNullOrEmpty(damageController.ActiveDamageCallout))
             {
                 GUI.Box(new Rect(x, y, warnW, warnH), damageController.ActiveDamageCallout, _warnButtonStyle);
