@@ -293,6 +293,34 @@ namespace AmericanDiesel.Simulation
                     CargoCenterOfGravityHeightMeters = 2.15f,
                     BasePayout = 6500,
                     ReputationReward = 55
+                },
+                new VocationalContract
+                {
+                    Id = "farm_01",
+                    Title = "River Valley Flood-Ford Grain Haul",
+                    PickupZone = "River Valley Grain Silos",
+                    DeliveryZone = "Harbor City Distribution",
+                    Category = ContractCategory.TimberLogging,
+                    RecommendedDutyClass = TruckDutyClass.SevereVocational,
+                    TrailerType = TrailerType.EndDumpTrailer,
+                    CargoMassKg = 23500f,
+                    CargoCenterOfGravityHeightMeters = 2.20f,
+                    BasePayout = 5900,
+                    ReputationReward = 45
+                },
+                new VocationalContract
+                {
+                    Id = "sawmill_flatbed_01",
+                    Title = "Cascade Sawmill Kiln-Dried Lumber",
+                    PickupZone = "Cascade Timber Sawmill",
+                    DeliveryZone = "Cascade Hardware & Builders Store",
+                    Category = ContractCategory.CityPortFreight,
+                    RecommendedDutyClass = TruckDutyClass.HighwayRoad,
+                    TrailerType = TrailerType.Flatbed48,
+                    CargoMassKg = 21200f,
+                    CargoCenterOfGravityHeightMeters = 2.05f,
+                    BasePayout = 4200,
+                    ReputationReward = 30
                 }
             };
         }

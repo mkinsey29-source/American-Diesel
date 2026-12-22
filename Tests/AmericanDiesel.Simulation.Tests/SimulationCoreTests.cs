@@ -30,6 +30,8 @@ namespace AmericanDiesel.Simulation.Tests
             Run("RegionalCorridorMap_TwinMetroScaleAndSectorStreamingRing", TestRegionalCorridorScale);
             Run("PlatformProfiles_DifferentiateSteamPcAndAndroidTablets", TestPlatformProfiles);
             Run("CompanyHqYardState_ManagesStallsAndShopBayCleanly", TestCompanyHqYard);
+            Run("RolloverAndMudStuck_DetectsHighCogTippingAndBoggedDownState", TestRolloverAndMudStuck);
+            Run("HydraulicRecoveryWinch_VocationalWinchBumperOutpullsHighwayStrap", TestHydraulicRecoveryWinch);
 
             Console.WriteLine($"\nAmerican Diesel Simulation Tests: {_passed} passed, {_failed} failed.");
             return _failed == 0 ? 0 : 1;
@@ -362,6 +364,68 @@ namespace AmericanDiesel.Simulation.Tests
 
             hq.ReleaseStallForTruck("RIG-001");
             Assert(hq.TryParkFleetTruckInOpenStall("RIG-003", out int reused) && reused == 1, "Released Stall 1 should be reused.");
+        }
+
+        private static void TestRolloverAndMudStuck()
+        {
+            var sim = new RolloverAndRecoverySimulation();
+
+            // High-CoG timber bunk (2.35m) at 19 deg off-camber tilt should trigger Tip Warning!
+            RolloverAndStuckOutput tiltWarn = sim.Step(new RolloverInput
+            {
+                TractorRollDegrees = 14f,
+                TrailerRollDegrees = 19.5f,
+                CargoCenterOfGravityMeters = 2.35f,
+                SpeedMph = 6f,
+                IsThrottleApplied = true,
+                Surface = TerrainSurfaceType.MudTrack
+            }, 0.05f);
+            Assert(tiltWarn.IsTipWarning && !tiltWarn.IsRolledOver, "High-CoG trailer at 19.5 deg tilt must trigger Rollover Warning.");
+
+            // Spinning at full throttle in deep mud below 1.4 MPH for 4 seconds triggers Bogged Down Stuck!
+            RolloverAndStuckOutput stuck = default;
+            for (int i = 0; i < 80; i++)
+            {
+                stuck = sim.Step(new RolloverInput
+                {
+                    TractorRollDegrees = 4f,
+                    TrailerRollDegrees = 5f,
+                    CargoCenterOfGravityMeters = 2.0f,
+                    SpeedMph = 0.5f,
+                    IsThrottleApplied = true,
+                    Surface = TerrainSurfaceType.MudTrack
+                }, 0.05f);
+            }
+            Assert(stuck.IsBoggedDownStuck, "Spinning below 1.4 MPH in deep mud for 4 seconds must flag IsBoggedDownStuck.");
+
+            // Sustained 65 deg rollover triggers IsRolledOver for Heavy Wrecker rescue
+            RolloverAndStuckOutput rolled = default;
+            for (int i = 0; i < 30; i++)
+            {
+                rolled = sim.Step(new RolloverInput
+                {
+                    TractorRollDegrees = 65f,
+                    TrailerRollDegrees = 62f,
+                    CargoCenterOfGravityMeters = 2.2f,
+                    SpeedMph = 0f,
+                    IsThrottleApplied = false,
+                    Surface = TerrainSurfaceType.LooseDirt
+                }, 0.05f);
+            }
+            Assert(rolled.IsRolledOver, "Sustained 65 deg tilt must flag IsRolledOver.");
+        }
+
+        private static void TestHydraulicRecoveryWinch()
+        {
+            TruckBuildConfig vocationalWinchRig = TruckCatalog.GetVocationalPresets().First(p => p.BumperStyle == BumperStyle.HeavyRecoveryWinch);
+            TruckBuildConfig highwayRig = TruckCatalog.GetHighwayPresets()[0];
+
+            float vocForce = RolloverAndRecoverySimulation.ComputeWinchPullForceNewtons(vocationalWinchRig, 18f);
+            float hwyForce = RolloverAndRecoverySimulation.ComputeWinchPullForceNewtons(highwayRig, 18f);
+            float outOfRange = RolloverAndRecoverySimulation.ComputeWinchPullForceNewtons(vocationalWinchRig, 40f);
+
+            Assert(vocForce >= 200000f && vocForce > hwyForce * 3.0f, "Severe-duty HeavyRecoveryWinch should pull >3x stronger than highway strap.");
+            Assert(outOfRange == 0f, "Winch beyond 32m max reach must return 0 pull force.");
         }
 
         private static void Run(string name, Action test)
