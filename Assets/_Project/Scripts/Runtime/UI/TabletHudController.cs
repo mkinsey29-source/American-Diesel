@@ -211,12 +211,19 @@ namespace AmericanDiesel.Runtime.UI
                               truck.BuildConfig.Transmission == TransmissionType.Eaton13SpeedManual ? "EATON 13-SPD" : "EATON 10-SPD";
             string sectorTag = sectorStreamer != null ? sectorStreamer.CurrentSectorLabel : "Harbor City";
 
-            string jobLine = "Free Roam";
+            string jobLine = "No Active Load — Tap NEXT LOAD or visit HQ Dispatch";
             if (jobSession != null && jobSession.ActiveContract != null)
             {
                 float dist = jobSession.GetDistanceToDeliveryMeters();
-                string dockName = jobSession.ActiveDockBay != null ? jobSession.ActiveDockBay.DepotName : jobSession.ActiveContract.DeliveryZone;
-                jobLine = $"{jobSession.ActiveContract.Title} -> {dockName} ({dist:0}m)";
+                string phaseTag = jobSession.ActiveContractState == ContractLifecycleState.AssignedAwaitingPickup
+                    ? "[PICKUP]"
+                    : "[DELIVER]";
+                string dockName = jobSession.ActiveDockBay != null
+                    ? jobSession.ActiveDockBay.DepotName
+                    : (jobSession.ActiveContractState == ContractLifecycleState.AssignedAwaitingPickup
+                        ? jobSession.ActiveContract.PickupZone
+                        : jobSession.ActiveContract.DeliveryZone);
+                jobLine = $"{phaseTag} {jobSession.ActiveContract.Title} -> {dockName} ({dist:0}m)";
             }
 
             int cash = jobSession != null && jobSession.Economy != null ? jobSession.Economy.PlayerCash : 0;

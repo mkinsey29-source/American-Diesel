@@ -36,6 +36,8 @@ namespace AmericanDiesel.Simulation.Tests
             Run("HqCoreGroundCoverage_CoversEntireSkippedSectorWithNoHoles", TestHqCoreGroundCoverage);
             Run("BelowWorldSafetyNet_TriggersOnlyBelowThreshold", TestBelowWorldSafetyNet);
             Run("MultitouchZoneEvaluator_SupportsSimultaneousSteerAndGas", TestMultitouchSimultaneousSteerAndGas);
+            Run("DeliveryLoop_RejectsNoPickupNoTrailerWrongDockAndRepeatPayout", TestDeliveryLoopGuards);
+            Run("StarterContracts_HaveExplicitValidDistinctPickupAndDeliveryDockIds", TestStarterContractsExplicitDockIds);
 
             Console.WriteLine($"\nAmerican Diesel Simulation Tests: {_passed} passed, {_failed} failed.");
             return _failed == 0 ? 0 : 1;
@@ -249,6 +251,8 @@ namespace AmericanDiesel.Simulation.Tests
 
             VocationalContract heavy = ContractEconomyManager.CreateStarterContracts().First(c => c.IsOversizeHeavyHaul);
             econ.AcceptContract(heavy);
+            Assert(econ.TryConfirmPickup(heavy.PickupDockId, isTrailerAttached: true, isStraightTruckUpfit: false, out _),
+                "Pickup at matching pickup dock with attached trailer must succeed.");
             ContractCompletionResult res = econ.CompleteActiveContract(0f, 0.85f);
             Assert(res.StormBonus > 0 && res.CleanDeliveryBonus > 0 && res.TotalPayout > heavy.BasePayout, "Storm + clean bonuses should stack.");
         }
@@ -511,6 +515,97 @@ namespace AmericanDiesel.Simulation.Tests
                 touches);
             Assert(!afterRelease[0] && afterRelease[1],
                 "Releasing STEER finger must keep GAS pedal active.");
+        }
+
+        private static void TestDeliveryLoopGuards()
+        {
+            var econ = new ContractEconomyManager(startingCash: 10000, startingRep: 0);
+            VocationalContract timber = ContractEconomyManager.CreateStarterContracts().First(c => c.Id == "timber_01");
+            econ.AcceptContract(timber);
+            Assert(econ.ActiveContractState == ContractLifecycleState.AssignedAwaitingPickup,
+                "Newly accepted contract must start in AssignedAwaitingPickup state.");
+
+            // 1. NO PICKUP: Cannot deliver even at exact delivery dock with trailer attached
+            bool paidWithoutPickup = econ.TryCompleteActiveContract(
+                timber.DeliveryDockId, isTrailerAttached: true, isStraightTruckUpfit: false,
+                cargoDamagePercent: 0f, weatherWetness: 0f, out _, out _);
+            Assert(!paidWithoutPickup && econ.PlayerCash == 10000,
+                "Delivering without completing pickup must NOT pay out.");
+
+            // Pickup without trailer on trailer contract must also be rejected
+            Assert(!econ.TryConfirmPickup(timber.PickupDockId, isTrailerAttached: false, isStraightTruckUpfit: false, out _),
+                "Pickup for trailer contract without attached trailer must be rejected.");
+
+            // Pickup at wrong dock must be rejected
+            Assert(!econ.TryConfirmPickup(timber.DeliveryDockId, isTrailerAttached: true, isStraightTruckUpfit: false, out _),
+                "Pickup at wrong dock must be rejected.");
+
+            // Valid pickup transitions to LoadedEnRoute
+            Assert(econ.TryConfirmPickup(timber.PickupDockId, isTrailerAttached: true, isStraightTruckUpfit: false, out _),
+                "Valid pickup at PickupDockId with trailer attached must succeed.");
+            Assert(econ.ActiveContractState == ContractLifecycleState.LoadedEnRoute,
+                "Confirmed pickup must enter LoadedEnRoute state.");
+
+            // 2. NO TRAILER: Uncoupling and parking tractor at delivery dock must NOT pay out
+            bool paidWithoutTrailer = econ.TryCompleteActiveContract(
+                timber.DeliveryDockId, isTrailerAttached: false, isStraightTruckUpfit: false,
+                cargoDamagePercent: 0f, weatherWetness: 0f, out _, out _);
+            Assert(!paidWithoutTrailer && econ.PlayerCash == 10000,
+                "Parking tractor without trailer on a trailer contract must NOT pay out.");
+
+            // 3. WRONG DOCK: Parking loaded rig at pickup dock (or any non-delivery dock) must NOT pay out
+            bool paidWrongDock = econ.TryCompleteActiveContract(
+                timber.PickupDockId, isTrailerAttached: true, isStraightTruckUpfit: false,
+                cargoDamagePercent: 0f, weatherWetness: 0f, out _, out _);
+            Assert(!paidWrongDock && econ.PlayerCash == 10000,
+                "Delivering at the wrong dock ID must NOT pay out.");
+
+            // Valid delivery succeeds once
+            bool paidValid = econ.TryCompleteActiveContract(
+                timber.DeliveryDockId, isTrailerAttached: true, isStraightTruckUpfit: false,
+                cargoDamagePercent: 0f, weatherWetness: 0f, out ContractCompletionResult res, out _);
+            Assert(paidValid && res != null && econ.PlayerCash == 10000 + res.TotalPayout,
+                "Valid delivery at exact DeliveryDockId with trailer must pay out.");
+            Assert(econ.ActiveContract == null && econ.ActiveContractState == ContractLifecycleState.Delivered,
+                "Completed contract must clear ActiveContract and enter Delivered state.");
+
+            int cashAfterDelivery = econ.PlayerCash;
+
+            // 4. STAYING PARKED AFTER DELIVERY: Repeated delivery evaluation must NOT pay out again
+            bool repeatPay = econ.TryCompleteActiveContract(
+                timber.DeliveryDockId, isTrailerAttached: true, isStraightTruckUpfit: false,
+                cargoDamagePercent: 0f, weatherWetness: 0f, out _, out _);
+            Assert(!repeatPay && econ.PlayerCash == cashAfterDelivery,
+                "Staying parked after delivery must NOT trigger repeat payouts.");
+
+            // Straight truck upfit IS allowed without trailer (vocational dump/log straight truck)
+            VocationalContract quarry = ContractEconomyManager.CreateStarterContracts().First(c => c.Id == "quarry_01");
+            econ.AcceptContract(quarry);
+            Assert(econ.TryConfirmPickup(quarry.PickupDockId, isTrailerAttached: false, isStraightTruckUpfit: true, out _),
+                "Straight truck upfit must be allowed to pick up without a trailer.");
+            Assert(econ.TryCompleteActiveContract(quarry.DeliveryDockId, isTrailerAttached: false, isStraightTruckUpfit: true,
+                0f, 0f, out _, out _),
+                "Straight truck upfit must be allowed to deliver without a trailer.");
+        }
+
+        private static void TestStarterContractsExplicitDockIds()
+        {
+            List<VocationalContract> contracts = ContractEconomyManager.CreateStarterContracts();
+            var validDockSet = new HashSet<string>(BuiltDockIds.AllIds);
+
+            foreach (VocationalContract c in contracts)
+            {
+                Assert(!string.IsNullOrEmpty(c.PickupDockId) && validDockSet.Contains(c.PickupDockId),
+                    $"Contract '{c.Id}' has invalid PickupDockId '{c.PickupDockId}'.");
+                Assert(!string.IsNullOrEmpty(c.DeliveryDockId) && validDockSet.Contains(c.DeliveryDockId),
+                    $"Contract '{c.Id}' has invalid DeliveryDockId '{c.DeliveryDockId}'.");
+                Assert(c.PickupDockId != c.DeliveryDockId,
+                    $"Contract '{c.Id}' must have distinct pickup and delivery docks.");
+            }
+
+            VocationalContract timber = contracts.First(c => c.Id == "timber_01");
+            Assert(timber.PickupDockId == BuiltDockIds.TimberRidgeLanding && timber.DeliveryDockId == BuiltDockIds.CascadeSawmill,
+                "timber_01 must pick up at Timber Ridge Landing and deliver at Cascade Sawmill.");
         }
 
         private static void Run(string name, Action test)

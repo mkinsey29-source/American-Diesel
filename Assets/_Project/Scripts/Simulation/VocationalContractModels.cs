@@ -160,11 +160,43 @@ namespace AmericanDiesel.Simulation
         }
     }
 
+    public static class BuiltDockIds
+    {
+        public const string HarborMarketAlley = "dock_harbor_market_alley";
+        public const string HarborColdStorage = "dock_harbor_cold_storage";
+        public const string IronWorksHeavyPad = "dock_ironworks_heavy_pad";
+        public const string CascadeSawmill = "dock_cascade_sawmill";
+        public const string TimberRidgeLanding = "dock_timber_ridge_landing";
+        public const string RedrockQuarryBench = "dock_redrock_quarry_bench";
+        public const string RiverValleySilos = "dock_river_valley_silos";
+
+        public static readonly string[] AllIds = new[]
+        {
+            HarborMarketAlley,
+            HarborColdStorage,
+            IronWorksHeavyPad,
+            CascadeSawmill,
+            TimberRidgeLanding,
+            RedrockQuarryBench,
+            RiverValleySilos
+        };
+    }
+
+    public enum ContractLifecycleState
+    {
+        None = 0,
+        AssignedAwaitingPickup = 1,
+        LoadedEnRoute = 2,
+        Delivered = 3
+    }
+
     [Serializable]
     public sealed class VocationalContract
     {
         public string Id;
         public string Title;
+        public string PickupDockId;
+        public string DeliveryDockId;
         public string PickupZone;
         public string DeliveryZone;
         public ContractCategory Category;
@@ -175,6 +207,8 @@ namespace AmericanDiesel.Simulation
         public int BasePayout;
         public int ReputationReward;
         public bool IsOversizeHeavyHaul;
+
+        public bool RequiresTrailer => TrailerType != TrailerType.NoneStraightTruck;
     }
 
     public sealed class ContractCompletionResult
@@ -188,7 +222,8 @@ namespace AmericanDiesel.Simulation
     }
 
     /// <summary>
-    /// Tracks active contracts, player cash, diesel fueling transactions, and vocational reputation.
+    /// Tracks active contracts, explicit pickup/delivery lifecycle states, player cash,
+    /// diesel fueling transactions, and vocational reputation.
     /// </summary>
     public sealed class ContractEconomyManager
     {
@@ -198,6 +233,7 @@ namespace AmericanDiesel.Simulation
         public int PlayerCash { get; private set; }
         public int VocationalReputation { get; private set; }
         public VocationalContract ActiveContract { get; private set; }
+        public ContractLifecycleState ActiveContractState { get; private set; } = ContractLifecycleState.None;
 
         public ContractEconomyManager(int startingCash = 15000, int startingRep = 0)
         {
@@ -213,8 +249,10 @@ namespace AmericanDiesel.Simulation
                 {
                     Id = "timber_01",
                     Title = "Douglas Fir Timber Haul",
-                    PickupZone = "Timber Ridge Landing",
-                    DeliveryZone = "Cascade Sawmill",
+                    PickupDockId = BuiltDockIds.TimberRidgeLanding,
+                    DeliveryDockId = BuiltDockIds.CascadeSawmill,
+                    PickupZone = "Timber Ridge Upper Clear-Cut Landing",
+                    DeliveryZone = "Cascade Timber Sawmill Lumber Dock",
                     Category = ContractCategory.TimberLogging,
                     RecommendedDutyClass = TruckDutyClass.SevereVocational,
                     TrailerType = TrailerType.LogBunkTrailer,
@@ -227,8 +265,10 @@ namespace AmericanDiesel.Simulation
                 {
                     Id = "reefer_01",
                     Title = "Harbor Cold-Chain Reefer Freight",
-                    PickupZone = "Container Port Pier 4",
-                    DeliveryZone = "Harbor City Cold Storage",
+                    PickupDockId = BuiltDockIds.IronWorksHeavyPad,
+                    DeliveryDockId = BuiltDockIds.HarborColdStorage,
+                    PickupZone = "IronWorks Staging Yard",
+                    DeliveryZone = "Harbor Cold-Storage Dock Bay 2",
                     Category = ContractCategory.RefrigeratedFreight,
                     RecommendedDutyClass = TruckDutyClass.HighwayRoad,
                     TrailerType = TrailerType.Reefer53,
@@ -241,8 +281,10 @@ namespace AmericanDiesel.Simulation
                 {
                     Id = "dryvan_01",
                     Title = "Downtown Retail Dry Van",
-                    PickupZone = "Rail Intermodal Yard",
-                    DeliveryZone = "Harbor City Distribution",
+                    PickupDockId = BuiltDockIds.HarborColdStorage,
+                    DeliveryDockId = BuiltDockIds.HarborMarketAlley,
+                    PickupZone = "Harbor Cold-Storage Dock Bay 2",
+                    DeliveryZone = "Harbor Market Tight Alley Dock",
                     Category = ContractCategory.CityPortFreight,
                     RecommendedDutyClass = TruckDutyClass.HighwayRoad,
                     TrailerType = TrailerType.DryVan53,
@@ -255,8 +297,10 @@ namespace AmericanDiesel.Simulation
                 {
                     Id = "quarry_01",
                     Title = "Crushed Basalt Dump Run",
-                    PickupZone = "Redrock Quarry Pit",
-                    DeliveryZone = "Downtown Concrete Batch",
+                    PickupDockId = BuiltDockIds.RedrockQuarryBench,
+                    DeliveryDockId = BuiltDockIds.IronWorksHeavyPad,
+                    PickupZone = "Redrock Quarry Upper Crusher Bench",
+                    DeliveryZone = "IronWorks Heavy Equipment Yard",
                     Category = ContractCategory.QuarryAggregate,
                     RecommendedDutyClass = TruckDutyClass.SevereVocational,
                     TrailerType = TrailerType.EndDumpTrailer,
@@ -269,8 +313,10 @@ namespace AmericanDiesel.Simulation
                 {
                     Id = "heavyhaul_01",
                     Title = "Oversize Mining Excavator (Multi-Axle Heavy Haul)",
-                    PickupZone = "Harbor Heavy Port Terminal",
-                    DeliveryZone = "Redrock Quarry Upper Bench",
+                    PickupDockId = BuiltDockIds.IronWorksHeavyPad,
+                    DeliveryDockId = BuiltDockIds.RedrockQuarryBench,
+                    PickupZone = "IronWorks Oversize RGN Staging Pad",
+                    DeliveryZone = "Redrock Quarry Upper Crusher Bench",
                     Category = ContractCategory.HeavyHaulOversize,
                     RecommendedDutyClass = TruckDutyClass.SevereVocational,
                     TrailerType = TrailerType.MultiAxleHeavyHaulRgn,
@@ -284,8 +330,10 @@ namespace AmericanDiesel.Simulation
                 {
                     Id = "storm_01",
                     Title = "Emergency Diesel Generator Fuel",
-                    PickupZone = "Harbor Fuel Refinery",
-                    DeliveryZone = "Mountain Relay Outpost",
+                    PickupDockId = BuiltDockIds.IronWorksHeavyPad,
+                    DeliveryDockId = BuiltDockIds.TimberRidgeLanding,
+                    PickupZone = "IronWorks Staging Yard",
+                    DeliveryZone = "Timber Ridge Upper Clear-Cut Landing",
                     Category = ContractCategory.StormEmergency,
                     RecommendedDutyClass = TruckDutyClass.SevereVocational,
                     TrailerType = TrailerType.FuelTanker,
@@ -298,8 +346,10 @@ namespace AmericanDiesel.Simulation
                 {
                     Id = "farm_01",
                     Title = "River Valley Flood-Ford Grain Haul",
-                    PickupZone = "River Valley Grain Silos",
-                    DeliveryZone = "Harbor City Distribution",
+                    PickupDockId = BuiltDockIds.RiverValleySilos,
+                    DeliveryDockId = BuiltDockIds.HarborColdStorage,
+                    PickupZone = "River Valley Grain Silos Loading Bay",
+                    DeliveryZone = "Harbor Cold-Storage Dock Bay 2",
                     Category = ContractCategory.TimberLogging,
                     RecommendedDutyClass = TruckDutyClass.SevereVocational,
                     TrailerType = TrailerType.EndDumpTrailer,
@@ -312,8 +362,10 @@ namespace AmericanDiesel.Simulation
                 {
                     Id = "sawmill_flatbed_01",
                     Title = "Cascade Sawmill Kiln-Dried Lumber",
-                    PickupZone = "Cascade Timber Sawmill",
-                    DeliveryZone = "Cascade Hardware & Builders Store",
+                    PickupDockId = BuiltDockIds.CascadeSawmill,
+                    DeliveryDockId = BuiltDockIds.HarborMarketAlley,
+                    PickupZone = "Cascade Timber Sawmill Lumber Dock",
+                    DeliveryZone = "Harbor Market Tight Alley Dock",
                     Category = ContractCategory.CityPortFreight,
                     RecommendedDutyClass = TruckDutyClass.HighwayRoad,
                     TrailerType = TrailerType.Flatbed48,
@@ -328,11 +380,73 @@ namespace AmericanDiesel.Simulation
         public void AcceptContract(VocationalContract contract)
         {
             ActiveContract = contract ?? throw new ArgumentNullException(nameof(contract));
+            ActiveContractState = ContractLifecycleState.AssignedAwaitingPickup;
         }
 
-        public ContractCompletionResult CompleteActiveContract(float cargoDamagePercent, float weatherWetness)
+        public bool TryConfirmPickup(
+            string currentDockId,
+            bool isTrailerAttached,
+            bool isStraightTruckUpfit,
+            out string failureReason)
         {
-            if (ActiveContract == null) throw new InvalidOperationException("No active contract to complete.");
+            failureReason = string.Empty;
+            if (ActiveContract == null)
+            {
+                failureReason = "No active contract assigned.";
+                return false;
+            }
+            if (ActiveContractState != ContractLifecycleState.AssignedAwaitingPickup)
+            {
+                failureReason = "Active contract is not awaiting pickup.";
+                return false;
+            }
+            if (!string.Equals(currentDockId, ActiveContract.PickupDockId, StringComparison.Ordinal))
+            {
+                failureReason = $"Wrong pickup dock (expected {ActiveContract.PickupDockId}).";
+                return false;
+            }
+            if (ActiveContract.RequiresTrailer && !isStraightTruckUpfit && !isTrailerAttached)
+            {
+                failureReason = "Trailer must be coupled before loading this contract.";
+                return false;
+            }
+
+            ActiveContractState = ContractLifecycleState.LoadedEnRoute;
+            return true;
+        }
+
+        public bool TryCompleteActiveContract(
+            string currentDockId,
+            bool isTrailerAttached,
+            bool isStraightTruckUpfit,
+            float cargoDamagePercent,
+            float weatherWetness,
+            out ContractCompletionResult result,
+            out string failureReason)
+        {
+            result = null;
+            failureReason = string.Empty;
+
+            if (ActiveContract == null)
+            {
+                failureReason = "No active contract to complete.";
+                return false;
+            }
+            if (ActiveContractState != ContractLifecycleState.LoadedEnRoute)
+            {
+                failureReason = "Cargo has not been picked up yet.";
+                return false;
+            }
+            if (!string.Equals(currentDockId, ActiveContract.DeliveryDockId, StringComparison.Ordinal))
+            {
+                failureReason = $"Wrong delivery dock (expected {ActiveContract.DeliveryDockId}).";
+                return false;
+            }
+            if (ActiveContract.RequiresTrailer && !isStraightTruckUpfit && !isTrailerAttached)
+            {
+                failureReason = "Trailer must be attached at delivery for this contract.";
+                return false;
+            }
 
             float clampedDamage = cargoDamagePercent < 0f ? 0f : (cargoDamagePercent > 1f ? 1f : cargoDamagePercent);
             float clampedWetness = weatherWetness < 0f ? 0f : (weatherWetness > 1f ? 1f : weatherWetness);
@@ -348,7 +462,7 @@ namespace AmericanDiesel.Simulation
             PlayerCash += total;
             VocationalReputation += rep;
 
-            var result = new ContractCompletionResult
+            result = new ContractCompletionResult
             {
                 BasePayout = basePay,
                 StormBonus = stormBonus,
@@ -359,6 +473,24 @@ namespace AmericanDiesel.Simulation
             };
 
             ActiveContract = null;
+            ActiveContractState = ContractLifecycleState.Delivered;
+            return true;
+        }
+
+        public ContractCompletionResult CompleteActiveContract(float cargoDamagePercent, float weatherWetness)
+        {
+            if (ActiveContract == null) throw new InvalidOperationException("No active contract to complete.");
+            if (!TryCompleteActiveContract(
+                ActiveContract.DeliveryDockId,
+                isTrailerAttached: true,
+                isStraightTruckUpfit: false,
+                cargoDamagePercent,
+                weatherWetness,
+                out ContractCompletionResult result,
+                out string reason))
+            {
+                throw new InvalidOperationException(reason);
+            }
             return result;
         }
 

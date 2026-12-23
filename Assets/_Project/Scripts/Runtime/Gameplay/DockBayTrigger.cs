@@ -11,6 +11,7 @@ namespace AmericanDiesel.Runtime.Gameplay
     /// </summary>
     public class DockBayTrigger : MonoBehaviour
     {
+        [SerializeField] private string dockId = BuiltDockIds.HarborColdStorage;
         [SerializeField] private string depotName = "Harbor Cold-Storage Dock Bay 2";
         [SerializeField] private DockDifficulty difficulty = DockDifficulty.StandardSightSide90;
         [SerializeField] private float activationRangeMeters = 42f;
@@ -20,13 +21,15 @@ namespace AmericanDiesel.Runtime.Gameplay
         private Material _amberMat;
         private Material _greenMat;
 
+        public string DockId => dockId;
         public string DepotName => depotName;
         public DockDifficulty Difficulty => difficulty;
         public DockAlignmentResult LatestAlignment { get; private set; }
         public bool IsPlayerNearby { get; private set; }
 
-        public void Configure(string nameOfDepot, DockDifficulty dockDifficulty, Renderer[] guideRails = null)
+        public void Configure(string id, string nameOfDepot, DockDifficulty dockDifficulty, Renderer[] guideRails = null)
         {
+            dockId = id;
             depotName = nameOfDepot;
             difficulty = dockDifficulty;
             guideRailRenderers = guideRails;
@@ -34,7 +37,7 @@ namespace AmericanDiesel.Runtime.Gameplay
             SetRailMaterial(_idleMat);
         }
 
-        public DockAlignmentResult EvaluateRig(TruckController truck, TrailerHitchController trailer)
+        public DockAlignmentResult EvaluateRig(TruckController truck, TrailerHitchController trailer, bool requireAttachedTrailer = true)
         {
             if (truck == null)
             {
@@ -42,8 +45,25 @@ namespace AmericanDiesel.Runtime.Gameplay
                 return default;
             }
 
-            // Evaluate the trailer if attached (real trucking!), otherwise the straight vocational truck itself
-            Transform targetBody = (trailer != null && trailer.IsAttached) ? trailer.transform : truck.transform;
+            bool isStraightTruck = truck.BuildConfig != null && truck.BuildConfig.IsStraightTruckUpfit;
+            bool trailerAttached = trailer != null && trailer.IsAttached;
+
+            // Only straight trucks (or explicit non-trailer contracts) may evaluate tractor-only without a coupled trailer
+            if (requireAttachedTrailer && !isStraightTruck && !trailerAttached)
+            {
+                float tractorDist = Vector3.Distance(truck.transform.position, transform.position);
+                IsPlayerNearby = tractorDist <= activationRangeMeters;
+                SetRailMaterial(IsPlayerNearby ? _amberMat : _idleMat);
+                LatestAlignment = new DockAlignmentResult
+                {
+                    State = IsPlayerNearby ? DockAlignmentState.Approaching : DockAlignmentState.NotInDockArea,
+                    IsValidToComplete = false,
+                    GuidancePrompt = IsPlayerNearby ? "TRAILER REQUIRED — Couple your trailer before completing this dock!" : string.Empty
+                };
+                return LatestAlignment;
+            }
+
+            Transform targetBody = trailerAttached ? trailer.transform : truck.transform;
             float dist = Vector3.Distance(targetBody.position, transform.position);
             IsPlayerNearby = dist <= activationRangeMeters;
 
