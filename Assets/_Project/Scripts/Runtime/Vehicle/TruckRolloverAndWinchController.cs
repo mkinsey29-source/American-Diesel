@@ -196,7 +196,7 @@ namespace AmericanDiesel.Runtime.Vehicle
 
         private void UpdateBestWinchAnchor()
         {
-            WinchAnchorPoint[] anchors = FindObjectsByType<WinchAnchorPoint>(FindObjectsSortMode.None);
+            var anchors = WinchAnchorPoint.ActiveAnchors;
             WinchAnchorPoint best = null;
             float bestScore = float.MaxValue;
             float bestDist = 999f;
@@ -204,10 +204,10 @@ namespace AmericanDiesel.Runtime.Vehicle
             Vector3 truckPos = transform.position;
             Vector3 fwd = transform.forward;
 
-            for (int i = 0; i < anchors.Length; i++)
+            for (int i = 0; i < anchors.Count; i++)
             {
                 WinchAnchorPoint a = anchors[i];
-                if (a == null) continue;
+                if (a == null || !a.isActiveAndEnabled) continue;
                 Vector3 delta = a.HookWorldPosition - truckPos;
                 float dist = delta.magnitude;
                 if (dist > RolloverAndRecoverySimulation.MaxWinchReachMeters || dist < 2.0f) continue;

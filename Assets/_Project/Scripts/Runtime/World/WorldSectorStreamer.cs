@@ -23,6 +23,10 @@ namespace AmericanDiesel.Runtime.World
         private WorldSectorCoord _lastPlayerSector;
         private string _currentSectorLabel = "Harbor City — Company HQ Yard & Industrial Belt";
         private Shader _litShader;
+        private Material _metroGroundMat;
+        private Material _quarryGroundMat;
+        private Material _ruralGroundMat;
+        private Material _highwayRoadMat;
 
         public PlatformQualityProfile ActiveProfile => _activeProfile;
         public string CurrentSectorLabel => _currentSectorLabel;
@@ -32,6 +36,7 @@ namespace AmericanDiesel.Runtime.World
         {
             playerAnchor = anchor;
             _litShader = AmericanDiesel.Runtime.Rendering.RuntimeShaderLibrary.GetLitShader();
+            EnsureSharedMaterials();
 
             if (overrideTier.HasValue)
             {
@@ -56,6 +61,43 @@ namespace AmericanDiesel.Runtime.World
             }
 
             RefreshStreamingAroundPlayer(force: true);
+        }
+
+        private void OnDestroy()
+        {
+            DestroyMaterialSafe(ref _metroGroundMat);
+            DestroyMaterialSafe(ref _quarryGroundMat);
+            DestroyMaterialSafe(ref _ruralGroundMat);
+            DestroyMaterialSafe(ref _highwayRoadMat);
+        }
+
+        private void EnsureSharedMaterials()
+        {
+            if (_litShader == null)
+            {
+                _litShader = AmericanDiesel.Runtime.Rendering.RuntimeShaderLibrary.GetLitShader();
+            }
+            if (_metroGroundMat == null) _metroGroundMat = CreateColorMaterial(_litShader, new Color(0.28f, 0.30f, 0.32f));
+            if (_quarryGroundMat == null) _quarryGroundMat = CreateColorMaterial(_litShader, new Color(0.46f, 0.39f, 0.33f));
+            if (_ruralGroundMat == null) _ruralGroundMat = CreateColorMaterial(_litShader, new Color(0.15f, 0.27f, 0.14f));
+            if (_highwayRoadMat == null) _highwayRoadMat = CreateColorMaterial(_litShader, new Color(0.16f, 0.17f, 0.19f));
+        }
+
+        private static Material CreateColorMaterial(Shader shader, Color color)
+        {
+            Material mat = new Material(shader);
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", color);
+            return mat;
+        }
+
+        private static void DestroyMaterialSafe(ref Material mat)
+        {
+            if (mat != null)
+            {
+                Destroy(mat);
+                mat = null;
+            }
         }
 
         private void Update()
@@ -115,6 +157,7 @@ namespace AmericanDiesel.Runtime.World
 
         private GameObject InstantiateProceduralSector(WorldSectorCoord coord)
         {
+            EnsureSharedMaterials();
             _blueprintLookup.TryGetValue(coord, out WorldSectorDescriptor desc);
             string label = desc != null ? desc.SectorName : $"RuralCorridor_{coord.X}_{coord.Z}";
 
@@ -126,16 +169,12 @@ namespace AmericanDiesel.Runtime.World
             float centerZ = (coord.Z - 3) * RegionalCorridorMap.SectorSizeMeters;
             root.transform.position = new Vector3(centerX, 0f, centerZ);
 
-            // Lightweight distant sector ground + highway corridor strip (template for Blender/Terrain Artist sectors!)
-            Color groundColor = desc != null && desc.Biome == RegionalZoneBiome.InlandMetroCity
-                ? new Color(0.28f, 0.30f, 0.32f)
+            // Lightweight distant sector ground + highway corridor strip reusing cached materials
+            Material groundMat = desc != null && desc.Biome == RegionalZoneBiome.InlandMetroCity
+                ? _metroGroundMat
                 : (desc != null && desc.Biome == RegionalZoneBiome.OpenPitQuarryPass
-                    ? new Color(0.46f, 0.39f, 0.33f)
-                    : new Color(0.15f, 0.27f, 0.14f));
-
-            Material groundMat = new Material(_litShader);
-            if (groundMat.HasProperty("_BaseColor")) groundMat.SetColor("_BaseColor", groundColor);
-            if (groundMat.HasProperty("_Color")) groundMat.SetColor("_Color", groundColor);
+                    ? _quarryGroundMat
+                    : _ruralGroundMat);
 
             GameObject ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
             ground.name = "SectorTerrainPlate";
@@ -150,16 +189,12 @@ namespace AmericanDiesel.Runtime.World
                 0.2f);
 
             // Interstate / Arterial spine connecting Harbor City <-> Cascade Falls
-            Material roadMat = new Material(_litShader);
-            if (roadMat.HasProperty("_BaseColor")) roadMat.SetColor("_BaseColor", new Color(0.16f, 0.17f, 0.19f));
-            if (roadMat.HasProperty("_Color")) roadMat.SetColor("_Color", new Color(0.16f, 0.17f, 0.19f));
-
             GameObject highway = GameObject.CreatePrimitive(PrimitiveType.Cube);
             highway.name = "SectorHighwayCorridor";
             highway.transform.SetParent(root.transform, false);
             highway.transform.localPosition = new Vector3(0f, -0.02f, 0f);
             highway.transform.localScale = new Vector3(RoadScaleStandards.FourLaneBoulevardWidthMeters + 4.88f, 0.2f, RegionalCorridorMap.SectorSizeMeters);
-            highway.GetComponent<Renderer>().sharedMaterial = roadMat;
+            highway.GetComponent<Renderer>().sharedMaterial = _highwayRoadMat;
             highway.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.Asphalt, 0f);
 
             return root;

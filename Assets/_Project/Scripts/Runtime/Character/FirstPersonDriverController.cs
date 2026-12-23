@@ -134,11 +134,11 @@ namespace AmericanDiesel.Runtime.Character
 
         private void UpdateNearestInteractable()
         {
-            HqInteractableTerminal[] all = FindObjectsByType<HqInteractableTerminal>(FindObjectsSortMode.None);
+            var all = HqInteractableTerminal.ActiveTerminals;
             HqInteractableTerminal best = null;
             float bestDist = interactionRangeMeters;
 
-            for (int i = 0; i < all.Length; i++)
+            for (int i = 0; i < all.Count; i++)
             {
                 HqInteractableTerminal term = all[i];
                 if (term == null || !term.isActiveAndEnabled) continue;
