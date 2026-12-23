@@ -200,7 +200,7 @@ namespace AmericanDiesel.Runtime.Vehicle
             _winchLine.endWidth = 0.06f;
             _winchLine.enabled = false;
 
-            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
+            Shader unlit = AmericanDiesel.Runtime.Rendering.RuntimeShaderLibrary.GetUnlitColorShader();
             Material mat = new Material(unlit);
             Color cableColor = new Color(0.95f, 0.72f, 0.12f);
             if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", cableColor);

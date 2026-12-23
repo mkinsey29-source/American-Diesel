@@ -37,7 +37,7 @@ namespace AmericanDiesel.Runtime.Bootstrap
             if (_built) return;
             _built = true;
 
-            Shader urpLit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            Shader urpLit = AmericanDiesel.Runtime.Rendering.RuntimeShaderLibrary.GetLitShader();
 
             // 1. Directional Sun (Pacific Northwest Coastal Daylight)
             Light sun = FindFirstObjectByType<Light>();

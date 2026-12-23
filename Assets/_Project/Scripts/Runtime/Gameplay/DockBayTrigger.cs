@@ -97,7 +97,7 @@ namespace AmericanDiesel.Runtime.Gameplay
         private void EnsureMaterials()
         {
             if (_idleMat != null) return;
-            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
+            Shader unlit = AmericanDiesel.Runtime.Rendering.RuntimeShaderLibrary.GetUnlitColorShader();
             _idleMat = MakeColorMat(unlit, new Color(0.85f, 0.22f, 0.16f));
             _amberMat = MakeColorMat(unlit, new Color(1.0f, 0.76f, 0.08f));
             _greenMat = MakeColorMat(unlit, new Color(0.14f, 0.92f, 0.34f));

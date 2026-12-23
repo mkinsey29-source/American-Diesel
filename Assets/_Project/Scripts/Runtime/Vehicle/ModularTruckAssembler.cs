@@ -182,8 +182,7 @@ namespace AmericanDiesel.Runtime.Vehicle
 
         private void EnsureMaterials()
         {
-            Shader urpLit = Shader.Find("Universal Render Pipeline/Lit");
-            if (urpLit == null) urpLit = Shader.Find("Standard");
+            Shader urpLit = AmericanDiesel.Runtime.Rendering.RuntimeShaderLibrary.GetLitShader();
 
             if (_primaryPaintMat == null) _primaryPaintMat = new Material(urpLit);
             if (_accentPaintMat == null) _accentPaintMat = new Material(urpLit);

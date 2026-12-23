@@ -32,6 +32,7 @@ namespace AmericanDiesel.Simulation.Tests
             Run("CompanyHqYardState_ManagesStallsAndShopBayCleanly", TestCompanyHqYard);
             Run("RolloverAndMudStuck_DetectsHighCogTippingAndBoggedDownState", TestRolloverAndMudStuck);
             Run("HydraulicRecoveryWinch_VocationalWinchBumperOutpullsHighwayStrap", TestHydraulicRecoveryWinch);
+            Run("RenderPipelineShaderPolicy_MatchesActivePipelineAndListsAndroidShaders", TestRenderPipelineShaderPolicy);
 
             Console.WriteLine($"\nAmerican Diesel Simulation Tests: {_passed} passed, {_failed} failed.");
             return _failed == 0 ? 0 : 1;
@@ -426,6 +427,31 @@ namespace AmericanDiesel.Simulation.Tests
 
             Assert(vocForce >= 200000f && vocForce > hwyForce * 3.0f, "Severe-duty HeavyRecoveryWinch should pull >3x stronger than highway strap.");
             Assert(outOfRange == 0f, "Winch beyond 32m max reach must return 0 pull force.");
+        }
+
+        private static void TestRenderPipelineShaderPolicy()
+        {
+            // When URP/SRP is active, select URP Lit / URP Unlit
+            Assert(RenderPipelineShaderPolicy.SelectLitShaderName(true) == RenderPipelineShaderPolicy.UrpLitShaderName,
+                "SRP active must select Universal Render Pipeline/Lit.");
+            Assert(RenderPipelineShaderPolicy.SelectUnlitColorShaderName(true) == RenderPipelineShaderPolicy.UrpUnlitShaderName,
+                "SRP active must select Universal Render Pipeline/Unlit for colors.");
+            Assert(RenderPipelineShaderPolicy.SelectUnlitTextureShaderName(true) == RenderPipelineShaderPolicy.UrpUnlitShaderName,
+                "SRP active must select Universal Render Pipeline/Unlit for textures.");
+
+            // When Built-in RP is active (no URP asset assigned yet), never return URP shaders (which render pink)
+            Assert(RenderPipelineShaderPolicy.SelectLitShaderName(false) == RenderPipelineShaderPolicy.BuiltInStandardShaderName,
+                "Built-in RP must select Standard instead of URP Lit to prevent pink materials.");
+            Assert(RenderPipelineShaderPolicy.SelectUnlitColorShaderName(false) == RenderPipelineShaderPolicy.BuiltInUnlitColorShaderName,
+                "Built-in RP must select Unlit/Color instead of URP Unlit.");
+            Assert(RenderPipelineShaderPolicy.SelectUnlitTextureShaderName(false) == RenderPipelineShaderPolicy.BuiltInUnlitTextureShaderName,
+                "Built-in RP must select Unlit/Texture instead of URP Unlit.");
+
+            // Android build shader retention list must include both URP and fallback shaders
+            Assert(RenderPipelineShaderPolicy.RequiredAlwaysIncludedShaderNames.Contains(RenderPipelineShaderPolicy.UrpLitShaderName)
+                && RenderPipelineShaderPolicy.RequiredAlwaysIncludedShaderNames.Contains(RenderPipelineShaderPolicy.UrpUnlitShaderName)
+                && RenderPipelineShaderPolicy.RequiredAlwaysIncludedShaderNames.Contains(RenderPipelineShaderPolicy.BuiltInStandardShaderName),
+                "RequiredAlwaysIncludedShaderNames must list URP Lit, URP Unlit, and fallback shaders.");
         }
 
         private static void Run(string name, Action test)

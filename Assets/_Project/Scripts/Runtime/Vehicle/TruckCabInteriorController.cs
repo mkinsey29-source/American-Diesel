@@ -155,10 +155,8 @@ namespace AmericanDiesel.Runtime.Vehicle
 
         private void EnsureMaterials()
         {
-            Shader lit = Shader.Find("Universal Render Pipeline/Lit");
-            if (lit == null) lit = Shader.Find("Standard");
-            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit");
-            if (unlit == null) unlit = Shader.Find("Unlit/Color");
+            Shader lit = AmericanDiesel.Runtime.Rendering.RuntimeShaderLibrary.GetLitShader();
+            Shader unlit = AmericanDiesel.Runtime.Rendering.RuntimeShaderLibrary.GetUnlitColorShader();
 
             if (_dashMat == null) _dashMat = new Material(lit);
             if (_lampOffMat == null)

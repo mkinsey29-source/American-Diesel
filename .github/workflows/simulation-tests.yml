@@ -1,0 +1,25 @@
+name: Simulation Tests
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  simulation-tests:
+    name: Run .NET Simulation Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Run standalone simulation test suite
+        run: dotnet run --project Tests/AmericanDiesel.Simulation.Tests/AmericanDiesel.Simulation.Tests.csproj
