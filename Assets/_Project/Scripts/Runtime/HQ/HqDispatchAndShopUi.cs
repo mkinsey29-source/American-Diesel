@@ -165,17 +165,17 @@ namespace AmericanDiesel.Runtime.HQ
         {
             GUI.Box(new Rect(14f, 12f, 440f, 44f), "ON FOOT — COMPANY HQ YARD & OFFICE  (WASD/Touch Walk • E Interact)", _windowStyle);
 
-            // Touch D-Pad (Bottom-Left) + Look Left/Right (Bottom-Right) for Android Tablets
+            // True multitouch D-Pad (Bottom-Left) + Look Left/Right (Bottom-Right) for Android Tablets
             Vector2 move = Vector2.zero;
             Vector2 look = Vector2.zero;
 
-            if (GUI.RepeatButton(new Rect(94f, h - 188f, 74f, 64f), "▲", _btnStyle)) move.y = 1f;
-            if (GUI.RepeatButton(new Rect(94f, h - 76f, 74f, 64f), "▼", _btnStyle)) move.y = -1f;
-            if (GUI.RepeatButton(new Rect(16f, h - 132f, 74f, 64f), "◀", _btnStyle)) move.x = -1f;
-            if (GUI.RepeatButton(new Rect(172f, h - 132f, 74f, 64f), "▶", _btnStyle)) move.x = 1f;
+            if (AmericanDiesel.Runtime.Input.UnityMultitouchHudInput.DrawMultitouchHoldButton(new Rect(94f, h - 188f, 74f, 64f), "▲", _btnStyle, _accentBtnStyle)) move.y += 1f;
+            if (AmericanDiesel.Runtime.Input.UnityMultitouchHudInput.DrawMultitouchHoldButton(new Rect(94f, h - 76f, 74f, 64f), "▼", _btnStyle, _accentBtnStyle)) move.y -= 1f;
+            if (AmericanDiesel.Runtime.Input.UnityMultitouchHudInput.DrawMultitouchHoldButton(new Rect(16f, h - 132f, 74f, 64f), "◀", _btnStyle, _accentBtnStyle)) move.x -= 1f;
+            if (AmericanDiesel.Runtime.Input.UnityMultitouchHudInput.DrawMultitouchHoldButton(new Rect(172f, h - 132f, 74f, 64f), "▶", _btnStyle, _accentBtnStyle)) move.x += 1f;
 
-            if (GUI.RepeatButton(new Rect(w - 220f, h - 104f, 96f, 76f), "LOOK ◀", _btnStyle)) look.x = -110f * Time.deltaTime;
-            if (GUI.RepeatButton(new Rect(w - 114f, h - 104f, 96f, 76f), "LOOK ▶", _btnStyle)) look.x = 110f * Time.deltaTime;
+            if (AmericanDiesel.Runtime.Input.UnityMultitouchHudInput.DrawMultitouchHoldButton(new Rect(w - 220f, h - 104f, 96f, 76f), "LOOK ◀", _btnStyle, _accentBtnStyle)) look.x -= 110f * Time.deltaTime;
+            if (AmericanDiesel.Runtime.Input.UnityMultitouchHudInput.DrawMultitouchHoldButton(new Rect(w - 114f, h - 104f, 96f, 76f), "LOOK ▶", _btnStyle, _accentBtnStyle)) look.x += 110f * Time.deltaTime;
 
             if (_cabController.WalkingDriver != null)
             {

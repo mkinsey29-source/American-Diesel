@@ -83,7 +83,19 @@ namespace AmericanDiesel.Runtime.UI
             cabEntryExit = targetCabExit;
             hqUi = targetHqUi;
             sectorStreamer = targetStreamer;
+            if (rolloverWinch != null) rolloverWinch.OnBelowWorldSafetyRecovered -= HandleBelowWorldSafetyRecovered;
             rolloverWinch = targetRolloverWinch;
+            if (rolloverWinch != null) rolloverWinch.OnBelowWorldSafetyRecovered += HandleBelowWorldSafetyRecovered;
+        }
+
+        private void OnDestroy()
+        {
+            if (rolloverWinch != null) rolloverWinch.OnBelowWorldSafetyRecovered -= HandleBelowWorldSafetyRecovered;
+        }
+
+        private void HandleBelowWorldSafetyRecovered()
+        {
+            jobSession?.ShowToast("Safety Net: Rig recovered to solid ground!", 4.0f);
         }
 
         private void FixedUpdate()
@@ -268,8 +280,10 @@ namespace AmericanDiesel.Runtime.UI
             float btnSize = 96f * scale;
             float y = h - btnSize - pad;
 
-            if (GUI.RepeatButton(new Rect(pad, y, btnSize, btnSize), "◀ STEER", _buttonStyle)) _uiSteer = -1f;
-            if (GUI.RepeatButton(new Rect(pad + btnSize + 10f, y, btnSize, btnSize), "STEER ▶", _buttonStyle)) _uiSteer = 1f;
+            bool steerLeft = UnityMultitouchHudInput.DrawMultitouchHoldButton(new Rect(pad, y, btnSize, btnSize), "◀ STEER", _buttonStyle, _activeButtonStyle);
+            bool steerRight = UnityMultitouchHudInput.DrawMultitouchHoldButton(new Rect(pad + btnSize + 10f, y, btnSize, btnSize), "STEER ▶", _buttonStyle, _activeButtonStyle);
+            if (steerLeft && !steerRight) _uiSteer = -1f;
+            else if (steerRight && !steerLeft) _uiSteer = 1f;
 
             float utilW = 74f * scale;
             float utilH = 44f * scale;
@@ -297,7 +311,7 @@ namespace AmericanDiesel.Runtime.UI
             if (GUI.Button(new Rect(ux, uy, utilW, utilH), "LIGHTS", truck.HeadlightsOn ? _activeButtonStyle : _buttonStyle)) truck.ToggleHeadlights();
             ux += utilW + 6f;
 
-            if (GUI.RepeatButton(new Rect(ux, uy, utilW, utilH), "HORN", _uiAirHorn ? _activeButtonStyle : _buttonStyle)) _uiAirHorn = true;
+            if (UnityMultitouchHudInput.DrawMultitouchHoldButton(new Rect(ux, uy, utilW, utilH), "HORN", _buttonStyle, _activeButtonStyle)) _uiAirHorn = true;
         }
 
         private void DrawRightTabletControls(float w, float h, float scale)
@@ -307,8 +321,8 @@ namespace AmericanDiesel.Runtime.UI
             float pedalH = 122f * scale;
             float py = h - pedalH - pad;
 
-            if (GUI.RepeatButton(new Rect(w - pedalW - pad, py, pedalW, pedalH), "GAS", _activeButtonStyle)) _uiThrottle = 1f;
-            if (GUI.RepeatButton(new Rect(w - (pedalW * 2f) - pad - 10f, py, pedalW, pedalH), "BRAKE", _warnButtonStyle)) _uiBrake = 1f;
+            if (UnityMultitouchHudInput.DrawMultitouchHoldButton(new Rect(w - pedalW - pad, py, pedalW, pedalH), "GAS", _activeButtonStyle, _greenButtonStyle)) _uiThrottle = 1f;
+            if (UnityMultitouchHudInput.DrawMultitouchHoldButton(new Rect(w - (pedalW * 2f) - pad - 10f, py, pedalW, pedalH), "BRAKE", _warnButtonStyle, _activeButtonStyle)) _uiBrake = 1f;
 
             // Shifter & Engine Controls Row (PARK, JAKE 0-3, SPIKE, + / - Shift, HOLD / R)
             float ctrlW = 72f * scale;
@@ -326,7 +340,7 @@ namespace AmericanDiesel.Runtime.UI
             }
             cx -= ctrlW + 16f;
 
-            if (GUI.RepeatButton(new Rect(cx, cy, ctrlW, ctrlH), "SPIKE", _uiTrolleySpike ? _activeButtonStyle : _buttonStyle)) _uiTrolleySpike = true;
+            if (UnityMultitouchHudInput.DrawMultitouchHoldButton(new Rect(cx, cy, ctrlW, ctrlH), "SPIKE", _buttonStyle, _activeButtonStyle)) _uiTrolleySpike = true;
             cx -= ctrlW + 6f;
 
             // Per-Transmission Shifting: + / - for Eaton 10/13/18-speed manuals (or Gear Hold override on DT12)
@@ -426,8 +440,8 @@ namespace AmericanDiesel.Runtime.UI
             if (FuelStationZone.ActiveStation != null && FuelStationZone.ActiveStation.IsTruckReadyToFuel)
             {
                 float fw = 300f * scale;
-                if (GUI.RepeatButton(new Rect((w - fw) * 0.5f, promptY, fw, 46f * scale),
-                    $"HOLD TO PUMP DIESEL (${FuelStationZone.ActiveStation.DieselPricePerGallon:0.00}/gal)", _activeButtonStyle))
+                if (UnityMultitouchHudInput.DrawMultitouchHoldButton(new Rect((w - fw) * 0.5f, promptY, fw, 46f * scale),
+                    $"HOLD TO PUMP DIESEL (${FuelStationZone.ActiveStation.DieselPricePerGallon:0.00}/gal)", _activeButtonStyle, _greenButtonStyle))
                 {
                     _isPumpingFuel = true;
                 }
@@ -451,7 +465,7 @@ namespace AmericanDiesel.Runtime.UI
             {
                 float ww = 340f * scale;
                 string lbl = $"HOLD WINCH [V] -> {rolloverWinch.NearestAnchor.AnchorLabel} ({rolloverWinch.NearestAnchorDistance:0}m)";
-                if (GUI.RepeatButton(new Rect((w - ww) * 0.5f, promptY, ww, 44f * scale), lbl, _activeButtonStyle))
+                if (UnityMultitouchHudInput.DrawMultitouchHoldButton(new Rect((w - ww) * 0.5f, promptY, ww, 44f * scale), lbl, _activeButtonStyle, _greenButtonStyle))
                 {
                     _uiWinchPull = true;
                 }
