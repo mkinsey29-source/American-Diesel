@@ -65,7 +65,15 @@ namespace AmericanDiesel.Runtime.Character
             activeTruck.SetDriverInputs(0f, 0f, 0f);
 
             if (truckInputManager != null) truckInputManager.enabled = false;
-            if (truckCameraRig != null) truckCameraRig.enabled = false;
+            if (truckCameraRig != null)
+            {
+                if (truckCameraRig.CurrentMode == TruckCameraMode.ShowTruckPhotoCam)
+                {
+                    truckCameraRig.SetCameraMode(TruckCameraMode.CabFirstPerson);
+                }
+                truckCameraRig.enabled = false;
+            }
+            if (Time.timeScale == 0f) Time.timeScale = 1f;
 
             // Spawn driver cleanly beside the driver-side cab steps facing the rig/yard
             Vector3 exitPos = activeTruck.transform.TransformPoint(new Vector3(-2.35f, 0.15f, 0.35f));
