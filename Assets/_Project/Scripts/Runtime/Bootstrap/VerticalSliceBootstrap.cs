@@ -184,8 +184,14 @@ namespace AmericanDiesel.Runtime.Bootstrap
             Material fuelCanopyMat = CreateMat(lit, new Color(0.84f, 0.16f, 0.14f), 0.15f, 0.50f);
             Material bollardMat = CreateMat(lit, new Color(0.95f, 0.76f, 0.06f), 0.2f, 0.45f);
 
-            // Base PNW Valley Terrain
-            GameObject valley = CreateBlock("PNW_ValleyGround", worldRoot.transform, new Vector3(0f, -0.58f, 180f), new Vector3(700f, 1f, 800f), grassMat);
+            // Base PNW Valley Terrain — spans X [-520..520], Z [-520..600] so the entire skipped HQ Sector(2,3)
+            // overlaps adjacent 1 km streamed sectors cleanly in all directions with zero void gaps.
+            GameObject valley = CreateBlock(
+                "PNW_ValleyGround",
+                worldRoot.transform,
+                new Vector3(WorldGroundSafety.HqCoreGroundCenterX, WorldGroundSafety.HqCoreGroundCenterY, WorldGroundSafety.HqCoreGroundCenterZ),
+                new Vector3(WorldGroundSafety.HqCoreGroundWidthX, 1f, WorldGroundSafety.HqCoreGroundDepthZ),
+                grassMat);
             valley.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.LooseDirt, 0.3f);
 
             // === AASHTO-SCALED 4-LANE HARBOR CITY BOULEVARD (14.64m roadbed + 2.44m shoulders = 19.5m!) ===

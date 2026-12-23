@@ -26,6 +26,11 @@ namespace AmericanDiesel.Runtime.Vehicle
         private float _cargoCogMeters = 1.95f;
         private RolloverAndStuckOutput _latestState;
 
+        private Vector3 _fallbackSafePos = new Vector3(3.66f, 1.35f, 8f);
+        private Quaternion _fallbackSafeRot = Quaternion.identity;
+
+        public event System.Action OnBelowWorldSafetyRecovered;
+
         public RolloverAndStuckOutput State => _latestState;
         public WinchAnchorPoint NearestAnchor => _nearestAnchor;
         public float NearestAnchorDistance => _nearestAnchorDist;
@@ -35,6 +40,8 @@ namespace AmericanDiesel.Runtime.Vehicle
         private void Awake()
         {
             _truck = GetComponent<TruckController>();
+            _fallbackSafePos = transform.position;
+            _fallbackSafeRot = transform.rotation;
             SetupWinchCableRenderer();
         }
 
@@ -46,6 +53,8 @@ namespace AmericanDiesel.Runtime.Vehicle
             _trailer = trailer;
             _input = inputMgr;
             _safeRecoveryTurnouts = safeTurnouts;
+            _fallbackSafePos = transform.position;
+            _fallbackSafeRot = transform.rotation;
         }
 
         public void SetCargoCenterOfGravity(float cogMeters)
@@ -62,8 +71,12 @@ namespace AmericanDiesel.Runtime.Vehicle
         {
             if (_truck == null || _truck.Body == null) return;
 
-            Vector3 recoverPos = transform.position + Vector3.up * 2.2f;
-            Quaternion recoverRot = Quaternion.Euler(0f, transform.eulerAngles.y, 0f);
+            Vector3 recoverPos = WorldGroundSafety.ShouldTriggerBelowWorldRecovery(transform.position.y)
+                ? _fallbackSafePos + Vector3.up * 1.0f
+                : transform.position + Vector3.up * 2.2f;
+            Quaternion recoverRot = WorldGroundSafety.ShouldTriggerBelowWorldRecovery(transform.position.y)
+                ? _fallbackSafeRot
+                : Quaternion.Euler(0f, transform.eulerAngles.y, 0f);
 
             // Pick closest safe solid rural turnout if available
             if (_safeRecoveryTurnouts != null && _safeRecoveryTurnouts.Length > 0)
@@ -110,6 +123,28 @@ namespace AmericanDiesel.Runtime.Vehicle
         private void FixedUpdate()
         {
             if (_truck == null || _truck.Body == null) return;
+
+            // Below-world safety net (free automatic recovery if truck ever falls below solid ground)
+            if (WorldGroundSafety.ShouldTriggerBelowWorldRecovery(transform.position.y))
+            {
+                ExecuteHeavyWreckerRecovery();
+                OnBelowWorldSafetyRecovered?.Invoke();
+                return;
+            }
+
+            // Also rescue an uncoupled trailer if it ever falls below the world
+            if (_trailer != null && !_trailer.IsAttached &&
+                WorldGroundSafety.ShouldTriggerBelowWorldRecovery(_trailer.transform.position.y))
+            {
+                Rigidbody trb = _trailer.GetComponent<Rigidbody>();
+                if (trb != null)
+                {
+                    trb.linearVelocity = Vector3.zero;
+                    trb.angularVelocity = Vector3.zero;
+                }
+                _trailer.transform.position = transform.position - transform.forward * 12f + Vector3.up * 1.5f;
+                _trailer.transform.rotation = Quaternion.Euler(0f, transform.eulerAngles.y, 0f);
+            }
 
             float tractorRoll = NormalizeSignedAngle(transform.eulerAngles.z);
             float trailerRoll = (_trailer != null && _trailer.IsAttached)

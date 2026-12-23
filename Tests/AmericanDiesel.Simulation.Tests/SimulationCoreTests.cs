@@ -33,6 +33,9 @@ namespace AmericanDiesel.Simulation.Tests
             Run("RolloverAndMudStuck_DetectsHighCogTippingAndBoggedDownState", TestRolloverAndMudStuck);
             Run("HydraulicRecoveryWinch_VocationalWinchBumperOutpullsHighwayStrap", TestHydraulicRecoveryWinch);
             Run("RenderPipelineShaderPolicy_MatchesActivePipelineAndListsAndroidShaders", TestRenderPipelineShaderPolicy);
+            Run("HqCoreGroundCoverage_CoversEntireSkippedSectorWithNoHoles", TestHqCoreGroundCoverage);
+            Run("BelowWorldSafetyNet_TriggersOnlyBelowThreshold", TestBelowWorldSafetyNet);
+            Run("MultitouchZoneEvaluator_SupportsSimultaneousSteerAndGas", TestMultitouchSimultaneousSteerAndGas);
 
             Console.WriteLine($"\nAmerican Diesel Simulation Tests: {_passed} passed, {_failed} failed.");
             return _failed == 0 ? 0 : 1;
@@ -452,6 +455,62 @@ namespace AmericanDiesel.Simulation.Tests
                 && RenderPipelineShaderPolicy.RequiredAlwaysIncludedShaderNames.Contains(RenderPipelineShaderPolicy.UrpUnlitShaderName)
                 && RenderPipelineShaderPolicy.RequiredAlwaysIncludedShaderNames.Contains(RenderPipelineShaderPolicy.BuiltInStandardShaderName),
                 "RequiredAlwaysIncludedShaderNames must list URP Lit, URP Unlit, and fallback shaders.");
+        }
+
+        private static void TestHqCoreGroundCoverage()
+        {
+            Assert(WorldGroundSafety.CoversEntireSkippedHqCoreSector(),
+                "PNW_ValleyGround must cover the entire skipped HQ core sector X[-500..500], Z[-500..500].");
+
+            // Verify all four former void edges & corners plus Timber Ridge landing (Z=556) are covered
+            float[] xs = new[] { -500f, -450f, 0f, 450f, 500f };
+            float[] zs = new[] { -500f, -350f, 0f, 500f, 556f };
+            for (int ix = 0; ix < xs.Length; ix++)
+            {
+                for (int iz = 0; iz < zs.Length; iz++)
+                {
+                    Assert(WorldGroundSafety.IsPointCoveredByHqCoreGround(xs[ix], zs[iz]),
+                        $"Uncovered ground hole detected at ({xs[ix]}, {zs[iz]}).");
+                }
+            }
+        }
+
+        private static void TestBelowWorldSafetyNet()
+        {
+            Assert(!WorldGroundSafety.ShouldTriggerBelowWorldRecovery(0.0f), "Ground level Y=0 must not trigger recovery.");
+            Assert(!WorldGroundSafety.ShouldTriggerBelowWorldRecovery(-5.0f), "Shallow creek bed Y=-5 must not trigger recovery.");
+            Assert(WorldGroundSafety.ShouldTriggerBelowWorldRecovery(-15.0f), "Falling below -12m must trigger safety net recovery.");
+        }
+
+        private static void TestMultitouchSimultaneousSteerAndGas()
+        {
+            // Simulated 1280x800 landscape Android tablet
+            const float screenH = 800f;
+            var steerLeftRect = new TouchRect2D(16f, screenH - 112f, 96f, 96f);
+            var gasPedalRect = new TouchRect2D(1180f, screenH - 138f, 84f, 122f);
+            var brakePedalRect = new TouchRect2D(1086f, screenH - 138f, 84f, 122f);
+
+            // Two independent fingers: left thumb on STEER LEFT (screenY=50 -> guiY=750) + right thumb on GAS (screenY=60 -> guiY=740)
+            var touches = new[]
+            {
+                new TouchPoint2D { FingerId = 0, GuiX = 55f, GuiY = MultitouchZoneEvaluator.ScreenToGuiY(50f, screenH), IsActive = true },
+                new TouchPoint2D { FingerId = 1, GuiX = 1220f, GuiY = MultitouchZoneEvaluator.ScreenToGuiY(60f, screenH), IsActive = true }
+            };
+
+            bool[] active = MultitouchZoneEvaluator.EvaluateZones(
+                new[] { steerLeftRect, gasPedalRect, brakePedalRect },
+                touches);
+
+            Assert(active[0] && active[1] && !active[2],
+                "Two independent fingers must activate STEER LEFT and GAS simultaneously without activating BRAKE.");
+
+            // Releasing finger 0 must keep GAS active
+            touches[0].IsActive = false;
+            bool[] afterRelease = MultitouchZoneEvaluator.EvaluateZones(
+                new[] { steerLeftRect, gasPedalRect },
+                touches);
+            Assert(!afterRelease[0] && afterRelease[1],
+                "Releasing STEER finger must keep GAS pedal active.");
         }
 
         private static void Run(string name, Action test)

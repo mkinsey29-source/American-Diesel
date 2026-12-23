@@ -24,6 +24,9 @@ namespace AmericanDiesel.Runtime.Character
         private float _pitch;
         private float _verticalVel;
 
+        private Vector3 _lastSafeSpawnPos;
+        private Quaternion _lastSafeSpawnRot = Quaternion.identity;
+
         // Touch inputs fed from TabletHudController when on foot
         private Vector2 _touchMoveInput;
         private Vector2 _touchLookDelta;
@@ -43,6 +46,8 @@ namespace AmericanDiesel.Runtime.Character
         {
             if (_cc == null) _cc = GetComponent<CharacterController>();
             _cameraTransform = mainCam != null ? mainCam.transform : null;
+            _lastSafeSpawnPos = worldPos;
+            _lastSafeSpawnRot = facingRot;
 
             _cc.enabled = false;
             transform.position = worldPos;
@@ -104,6 +109,16 @@ namespace AmericanDiesel.Runtime.Character
             worldMove.y = _verticalVel;
 
             _cc.Move(worldMove * Time.deltaTime);
+
+            // Below-world safety net for on-foot driver
+            if (WorldGroundSafety.ShouldTriggerBelowWorldRecovery(transform.position.y))
+            {
+                _cc.enabled = false;
+                transform.position = _lastSafeSpawnPos + Vector3.up * 0.5f;
+                transform.rotation = Quaternion.Euler(0f, _lastSafeSpawnRot.eulerAngles.y, 0f);
+                _verticalVel = 0f;
+                _cc.enabled = true;
+            }
 
             if (_cameraTransform != null)
             {
