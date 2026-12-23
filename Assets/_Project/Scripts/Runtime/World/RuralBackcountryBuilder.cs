@@ -55,7 +55,7 @@ namespace AmericanDiesel.Runtime.World
             CreateBlock("Sawmill_SawdustHopper", root.transform, new Vector3(116f, 6.2f, 206f), new Vector3(6.5f, 12.4f, 6.5f), siloMetalMat, true);
             CreateBlock("Sawmill_StackedLogsDeck", root.transform, new Vector3(84f, 1.5f, 234f), new Vector3(16f, 3.0f, 6.5f), woodPlankMat, true);
 
-            docks.Add(BuildRuralDockBay(root.transform, "Cascade Timber Sawmill Lumber Dock", DockDifficulty.StandardSightSide90,
+            docks.Add(BuildRuralDockBay(root.transform, BuiltDockIds.CascadeSawmill, "Cascade Timber Sawmill Lumber Dock", DockDifficulty.StandardSightSide90,
                 new Vector3(98f, 0.20f, 214f), Quaternion.Euler(0f, -90f, 0f), 15.0f, 4.2f, lit));
             turnouts.Add(CreateTurnout(root.transform, "Turnout_SawmillYard", new Vector3(80f, 0.2f, 214f), Quaternion.Euler(0f, -90f, 0f)));
 
@@ -92,7 +92,7 @@ namespace AmericanDiesel.Runtime.World
             GameObject upperLanding = CreateBlock("TimberRidge_UpperClearCutLanding", root.transform, new Vector3(0f, 8.3f, 515f), new Vector3(54f, 0.45f, 82f), dirtMat, true);
             upperLanding.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.LooseDirt, 0.35f);
 
-            docks.Add(BuildRuralDockBay(root.transform, "Timber Ridge Upper Clear-Cut Landing", DockDifficulty.EasyPullThrough,
+            docks.Add(BuildRuralDockBay(root.transform, BuiltDockIds.TimberRidgeLanding, "Timber Ridge Upper Clear-Cut Landing", DockDifficulty.EasyPullThrough,
                 new Vector3(0f, 8.62f, 524f), Quaternion.identity, 16.5f, 5.0f, lit));
             turnouts.Add(CreateTurnout(root.transform, "Turnout_TimberBeforeBridge", new Vector3(0f, 8.6f, 384f), Quaternion.identity));
             turnouts.Add(CreateTurnout(root.transform, "Turnout_TimberUpperLanding", new Vector3(0f, 8.6f, 490f), Quaternion.identity));
@@ -129,7 +129,7 @@ namespace AmericanDiesel.Runtime.World
             quarryPit.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.PackedGravel, 0.20f);
             CreateBlock("Redrock_CrusherHopperTower", root.transform, new Vector3(158f, 26.2f, 448f), new Vector3(14f, 11.2f, 14f), siloMetalMat, true);
 
-            docks.Add(BuildRuralDockBay(root.transform, "Redrock Quarry Upper Crusher Bench", DockDifficulty.HeavyHaulOversizePad,
+            docks.Add(BuildRuralDockBay(root.transform, BuiltDockIds.RedrockQuarryBench, "Redrock Quarry Upper Crusher Bench", DockDifficulty.HeavyHaulOversizePad,
                 new Vector3(132f, 20.95f, 438f), Quaternion.identity, 20.0f, 4.8f, lit));
             turnouts.Add(CreateTurnout(root.transform, "Turnout_QuarrySwitchback", new Vector3(136f, 14.9f, 314f), Quaternion.identity));
             turnouts.Add(CreateTurnout(root.transform, "Turnout_QuarryUpperBench", new Vector3(122f, 21.0f, 422f), Quaternion.identity));
@@ -156,7 +156,7 @@ namespace AmericanDiesel.Runtime.World
             CreateBlock("RiverValley_GrainSilo_1", root.transform, new Vector3(-244f, 7.5f, 142f), new Vector3(7.2f, 15f, 7.2f), siloMetalMat, true);
             CreateBlock("RiverValley_GrainSilo_2", root.transform, new Vector3(-234f, 7.5f, 142f), new Vector3(7.2f, 15f, 7.2f), siloMetalMat, true);
 
-            docks.Add(BuildRuralDockBay(root.transform, "River Valley Grain Silos Loading Bay", DockDifficulty.StandardSightSide90,
+            docks.Add(BuildRuralDockBay(root.transform, BuiltDockIds.RiverValleySilos, "River Valley Grain Silos Loading Bay", DockDifficulty.StandardSightSide90,
                 new Vector3(-224f, 0.20f, 152f), Quaternion.Euler(0f, 90f, 0f), 15.0f, 4.4f, lit));
             turnouts.Add(CreateTurnout(root.transform, "Turnout_RiverValleyFarmYard", new Vector3(-206f, 0.2f, 152f), Quaternion.Euler(0f, 90f, 0f)));
 
@@ -196,7 +196,7 @@ namespace AmericanDiesel.Runtime.World
         }
 
         private static DockBayTrigger BuildRuralDockBay(
-            Transform parent, string depotName, DockDifficulty difficulty,
+            Transform parent, string dockId, string depotName, DockDifficulty difficulty,
             Vector3 centerPos, Quaternion rot, float len, float width, Shader lit)
         {
             GameObject root = new GameObject($"RuralDock_{depotName}");
@@ -210,7 +210,7 @@ namespace AmericanDiesel.Runtime.World
             Renderer stop = CreateBlock("StopLine", root.transform, new Vector3(0f, 0.08f, -len * 0.5f), new Vector3(width, 0.16f, 0.35f), railMat, false).GetComponent<Renderer>();
 
             DockBayTrigger dock = root.AddComponent<DockBayTrigger>();
-            dock.Configure(depotName, difficulty, new Renderer[] { l, r, stop });
+            dock.Configure(dockId, depotName, difficulty, new Renderer[] { l, r, stop });
             return dock;
         }
 

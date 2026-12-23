@@ -8,8 +8,9 @@ using AmericanDiesel.Runtime.World;
 namespace AmericanDiesel.Runtime.Gameplay
 {
     /// <summary>
-    /// Manages active contracts, trailer switching, physical dock-bay alignment scoring,
-    /// backing difficulty bonuses, cargo damage penalties, and delivery completions.
+    /// Manages active contracts with explicit AssignedAwaitingPickup -> LoadedEnRoute -> Delivered states,
+    /// exact DockId matching (no difficulty guessing), required trailer coupling on trailer loads,
+    /// physical dock-bay alignment scoring, and clean single-payout delivery completion.
     /// </summary>
     public class JobSessionController : MonoBehaviour
     {
@@ -21,18 +22,25 @@ namespace AmericanDiesel.Runtime.Gameplay
         private ContractEconomyManager _economy;
         private List<VocationalContract> _contracts;
         private int _contractIndex;
-        private DockBayTrigger _activeDockBay;
+        private DockBayTrigger _activePickupDockBay;
+        private DockBayTrigger _activeDeliveryDockBay;
         private DockAlignmentResult _activeDockAlignment;
         private string _statusToast = string.Empty;
         private float _toastTimer;
 
         public ContractEconomyManager Economy => _economy;
         public VocationalContract ActiveContract => _economy?.ActiveContract;
-        public DockBayTrigger ActiveDockBay => _activeDockBay;
+        public ContractLifecycleState ActiveContractState => _economy != null ? _economy.ActiveContractState : ContractLifecycleState.None;
+        public DockBayTrigger ActivePickupDockBay => _activePickupDockBay;
+        public DockBayTrigger ActiveDeliveryDockBay => _activeDeliveryDockBay;
+        public DockBayTrigger ActiveDockBay =>
+            ActiveContractState == ContractLifecycleState.AssignedAwaitingPickup ? _activePickupDockBay :
+            (ActiveContractState == ContractLifecycleState.LoadedEnRoute ? _activeDeliveryDockBay : null);
         public DockAlignmentResult ActiveDockAlignment => _activeDockAlignment;
         public string StatusToast => _toastTimer > 0f ? _statusToast : string.Empty;
 
         public event Action<ContractCompletionResult> OnContractCompleted;
+        public event Action<VocationalContract, ContractLifecycleState> OnContractStateChanged;
 
         private void Awake()
         {
@@ -62,8 +70,8 @@ namespace AmericanDiesel.Runtime.Gameplay
             StartContractByIndex(_contractIndex + 1);
             if (ActiveContract != null)
             {
-                string dockLabel = _activeDockBay != null ? $"{_activeDockBay.DepotName} ({_activeDockBay.Difficulty})" : ActiveContract.DeliveryZone;
-                ShowToast($"Load: {ActiveContract.Title} -> {dockLabel}", 5f);
+                string pickupLabel = _activePickupDockBay != null ? _activePickupDockBay.DepotName : ActiveContract.PickupZone;
+                ShowToast($"Assigned: {ActiveContract.Title} — Drive to PICKUP at {pickupLabel}", 5f);
             }
         }
 
@@ -74,13 +82,16 @@ namespace AmericanDiesel.Runtime.Gameplay
             VocationalContract contract = _contracts[_contractIndex];
             _economy.AcceptContract(contract);
             damageController?.ResetCargoForNewContract();
+            _activeDockAlignment = default;
 
-            // Select matching realistic dock bay for this contract
-            _activeDockBay = PickDockBayForContract(contract);
+            // Resolve exact built docks by explicit PickupDockId / DeliveryDockId
+            _activePickupDockBay = FindDockById(contract.PickupDockId);
+            _activeDeliveryDockBay = FindDockById(contract.DeliveryDockId);
 
+            // Stage trailer unloaded at the pickup dock (or hide for straight trucks) so pickup is genuinely required
             if (activeTrailer != null && playerTruck != null)
             {
-                if (playerTruck.BuildConfig.IsStraightTruckUpfit)
+                if (playerTruck.BuildConfig.IsStraightTruckUpfit || !contract.RequiresTrailer)
                 {
                     activeTrailer.Detach();
                     activeTrailer.gameObject.SetActive(false);
@@ -88,16 +99,27 @@ namespace AmericanDiesel.Runtime.Gameplay
                 else
                 {
                     activeTrailer.gameObject.SetActive(true);
+                    activeTrailer.Detach();
                     activeTrailer.ConfigureForTrailerAndCargo(
                         contract.TrailerType,
-                        contract.CargoMassKg,
-                        contract.CargoCenterOfGravityHeightMeters);
-                    if (playerTruck.FifthWheelPivot != null)
+                        cargoMassKg: 0f,
+                        cargoCogHeightMeters: 1.45f);
+
+                    if (_activePickupDockBay != null)
                     {
-                        activeTrailer.AttachToTruck(playerTruck, playerTruck.FifthWheelPivot, snapPosition: true);
+                        Rigidbody trb = activeTrailer.GetComponent<Rigidbody>();
+                        if (trb != null)
+                        {
+                            trb.linearVelocity = Vector3.zero;
+                            trb.angularVelocity = Vector3.zero;
+                        }
+                        activeTrailer.transform.position = _activePickupDockBay.transform.position + Vector3.up * 0.25f;
+                        activeTrailer.transform.rotation = _activePickupDockBay.transform.rotation;
                     }
                 }
             }
+
+            OnContractStateChanged?.Invoke(contract, ActiveContractState);
         }
 
         public void ShowToast(string message, float duration = 4.5f)
@@ -108,66 +130,105 @@ namespace AmericanDiesel.Runtime.Gameplay
 
         public float GetDistanceToDeliveryMeters()
         {
-            if (playerTruck == null || _activeDockBay == null) return 0f;
-            return Vector3.Distance(playerTruck.transform.position, _activeDockBay.transform.position);
+            DockBayTrigger target = ActiveDockBay;
+            if (playerTruck == null || target == null) return 0f;
+            return Vector3.Distance(playerTruck.transform.position, target.transform.position);
         }
 
-        private DockBayTrigger PickDockBayForContract(VocationalContract contract)
+        private DockBayTrigger FindDockById(string dockId)
         {
-            if (dockBays == null || dockBays.Length == 0) return null;
-
-            DockDifficulty desired = DockDifficulty.StandardSightSide90;
-            if (contract.IsOversizeHeavyHaul || contract.TrailerType == TrailerType.MultiAxleHeavyHaulRgn)
-            {
-                desired = DockDifficulty.HeavyHaulOversizePad;
-            }
-            else if (contract.Category == ContractCategory.CityPortFreight)
-            {
-                desired = DockDifficulty.TightUrbanAlleyDock;
-            }
-            else if (contract.Category == ContractCategory.TimberLogging || contract.Category == ContractCategory.StormEmergency)
-            {
-                desired = DockDifficulty.EasyPullThrough;
-            }
-
+            if (dockBays == null || string.IsNullOrEmpty(dockId)) return null;
             for (int i = 0; i < dockBays.Length; i++)
             {
-                if (dockBays[i] != null && dockBays[i].Difficulty == desired)
+                if (dockBays[i] != null && string.Equals(dockBays[i].DockId, dockId, StringComparison.Ordinal))
                 {
                     return dockBays[i];
                 }
             }
-            return dockBays[0];
+            return null;
         }
 
         private void Update()
         {
             if (_toastTimer > 0f) _toastTimer -= Time.deltaTime;
-            if (_economy == null || _economy.ActiveContract == null || playerTruck == null || _activeDockBay == null) return;
+            if (_economy == null || _economy.ActiveContract == null || playerTruck == null) return;
 
-            _activeDockAlignment = _activeDockBay.EvaluateRig(playerTruck, activeTrailer);
+            VocationalContract contract = _economy.ActiveContract;
+            bool isStraightTruck = playerTruck.BuildConfig != null && playerTruck.BuildConfig.IsStraightTruckUpfit;
+            bool isTrailerAttached = activeTrailer != null && activeTrailer.IsAttached;
+            bool requireTrailer = contract.RequiresTrailer && !isStraightTruck;
 
-            if (_activeDockAlignment.IsValidToComplete)
+            // PHASE A: PICKUP — Driver must couple trailer (if required) and stop inside the assigned pickup dock
+            if (_economy.ActiveContractState == ContractLifecycleState.AssignedAwaitingPickup)
             {
-                float cargoDamage = damageController != null
-                    ? damageController.CargoDamage
-                    : (activeTrailer != null && activeTrailer.IsAttached ? activeTrailer.CargoDamageNormalized : 0f);
-                float wetness = WeatherManager.Instance != null ? WeatherManager.Instance.Wetness : 0f;
+                if (_activePickupDockBay == null) return;
+                _activeDockAlignment = _activePickupDockBay.EvaluateRig(playerTruck, activeTrailer, requireTrailer);
 
-                ContractCompletionResult result = _economy.CompleteActiveContract(cargoDamage, wetness);
-                int backingBonus = Mathf.RoundToInt(result.BasePayout * _activeDockAlignment.DifficultyPayoutBonusRate);
-                if (backingBonus > 0)
+                if (_activeDockAlignment.IsValidToComplete)
                 {
-                    result.TotalPayout += backingBonus;
-                    // Credit backing difficulty bonus via clean delivery adjustment
+                    if (_economy.TryConfirmPickup(_activePickupDockBay.DockId, isTrailerAttached, isStraightTruck, out _))
+                    {
+                        if (activeTrailer != null && !isStraightTruck && contract.RequiresTrailer)
+                        {
+                            activeTrailer.ConfigureForTrailerAndCargo(
+                                contract.TrailerType,
+                                contract.CargoMassKg,
+                                contract.CargoCenterOfGravityHeightMeters);
+                        }
+
+                        _activeDockAlignment = default;
+                        string deliveryName = _activeDeliveryDockBay != null ? _activeDeliveryDockBay.DepotName : contract.DeliveryZone;
+                        ShowToast($"LOADED! {contract.Title} ({contract.CargoMassKg / 1000f:0.0}t) -> Deliver to {deliveryName}", 5.5f);
+                        OnContractStateChanged?.Invoke(contract, _economy.ActiveContractState);
+                    }
                 }
+                return;
+            }
 
-                ShowToast(
-                    $"DOCKED! +${result.TotalPayout:N0} (Dock Bonus +${backingBonus:N0} | Storm +${result.StormBonus:N0})",
-                    6.5f);
+            // PHASE B: DELIVERY — Only eligible once LoadedEnRoute, with required trailer coupled, at exact DeliveryDockId
+            if (_economy.ActiveContractState == ContractLifecycleState.LoadedEnRoute)
+            {
+                if (_activeDeliveryDockBay == null) return;
+                _activeDockAlignment = _activeDeliveryDockBay.EvaluateRig(playerTruck, activeTrailer, requireTrailer);
 
-                OnContractCompleted?.Invoke(result);
-                StartContractByIndex(_contractIndex + 1);
+                if (_activeDockAlignment.IsValidToComplete)
+                {
+                    float cargoDamage = damageController != null
+                        ? damageController.CargoDamage
+                        : (activeTrailer != null && activeTrailer.IsAttached ? activeTrailer.CargoDamageNormalized : 0f);
+                    float wetness = WeatherManager.Instance != null ? WeatherManager.Instance.Wetness : 0f;
+
+                    if (_economy.TryCompleteActiveContract(
+                        _activeDeliveryDockBay.DockId,
+                        isTrailerAttached,
+                        isStraightTruck,
+                        cargoDamage,
+                        wetness,
+                        out ContractCompletionResult result,
+                        out _))
+                    {
+                        int backingBonus = Mathf.RoundToInt(result.BasePayout * _activeDockAlignment.DifficultyPayoutBonusRate);
+                        if (backingBonus > 0)
+                        {
+                            result.TotalPayout += backingBonus;
+                        }
+
+                        // Unload cargo weight from trailer after delivery
+                        if (activeTrailer != null && !isStraightTruck && contract.RequiresTrailer)
+                        {
+                            activeTrailer.ConfigureForTrailerAndCargo(contract.TrailerType, 0f, 1.45f);
+                        }
+
+                        _activeDockAlignment = default;
+                        ShowToast(
+                            $"DELIVERED! +${result.TotalPayout:N0} (Dock Bonus +${backingBonus:N0} | Storm +${result.StormBonus:N0}) — Tap NEXT LOAD or visit HQ Dispatch",
+                            6.5f);
+
+                        OnContractCompleted?.Invoke(result);
+                        OnContractStateChanged?.Invoke(null, _economy.ActiveContractState);
+                        // Do NOT auto-start the next contract while still parked at the dock!
+                    }
+                }
             }
         }
     }

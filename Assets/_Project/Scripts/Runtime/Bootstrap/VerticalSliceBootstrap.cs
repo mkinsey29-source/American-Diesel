@@ -227,7 +227,7 @@ namespace AmericanDiesel.Runtime.Bootstrap
             CreateBlock("AlleyBollard_North", worldRoot.transform, new Vector3(-43.8f, 0.7f, 44.6f), new Vector3(0.45f, 1.4f, 0.45f), bollardMat, true);
             CreateBlock("AlleyBollard_South", worldRoot.transform, new Vector3(-43.8f, 0.7f, 39.4f), new Vector3(0.45f, 1.4f, 0.45f), bollardMat, true);
             CreateBlock("AlleyDumpster_Obstacle", worldRoot.transform, new Vector3(-42.5f, 1.1f, 50.5f), new Vector3(3.4f, 2.2f, 4.2f), CreateMat(lit, new Color(0.14f, 0.34f, 0.20f), 0.2f, 0.3f), true);
-            DockBayTrigger dockTightAlley = BuildDockBay(worldRoot.transform, "Harbor Market Tight Alley Dock", DockDifficulty.TightUrbanAlleyDock,
+            DockBayTrigger dockTightAlley = BuildDockBay(worldRoot.transform, BuiltDockIds.HarborMarketAlley, "Harbor Market Tight Alley Dock", DockDifficulty.TightUrbanAlleyDock,
                 new Vector3(-37.5f, 0.14f, 42f), Quaternion.Euler(0f, 90f, 0f), 14.5f, RoadScaleStandards.StandardDockBayWidthMeters, lit);
 
             // === DOCK 2: HARBOR COLD-STORAGE WAREHOUSE — STANDARD 90° SIGHT-SIDE DOCK (East of Z=42) ===
@@ -236,7 +236,7 @@ namespace AmericanDiesel.Runtime.Bootstrap
             CreateBlock("ColdStorage_WarehouseBuilding", worldRoot.transform, new Vector3(66f, 6.5f, 40f), new Vector3(16f, 13f, 40f), buildingMat, true);
             // Parked neighboring reefer trailer beside Bay 2 for authentic mirror sight-side backing!
             CreateBlock("ParkedNeighborTrailer_Bay1", worldRoot.transform, new Vector3(50.5f, 2.2f, 48.5f), new Vector3(13.5f, 3.8f, 2.6f), CreateMat(lit, new Color(0.90f, 0.91f, 0.93f), 0.1f, 0.6f), true);
-            DockBayTrigger dockWarehouse90 = BuildDockBay(worldRoot.transform, "Harbor Cold-Storage Dock Bay 2", DockDifficulty.StandardSightSide90,
+            DockBayTrigger dockWarehouse90 = BuildDockBay(worldRoot.transform, BuiltDockIds.HarborColdStorage, "Harbor Cold-Storage Dock Bay 2", DockDifficulty.StandardSightSide90,
                 new Vector3(50.5f, 0.14f, 40f), Quaternion.Euler(0f, -90f, 0f), 14.5f, RoadScaleStandards.StandardDockBayWidthMeters, lit);
 
             // === DIESEL TRUCK STOP & RIG SHOP REPAIR BAY (East of Blvd at Z=112) ===
@@ -256,7 +256,7 @@ namespace AmericanDiesel.Runtime.Bootstrap
             GameObject heavyPad = CreateBlock("IronWorks_HeavyEquipmentYardPad", worldRoot.transform, new Vector3(-42f, 0.02f, 112f), new Vector3(58f, 0.2f, 42f), gravelMat);
             heavyPad.AddComponent<SurfaceZone>().Configure(TerrainSurfaceType.PackedGravel, 0.1f);
             CreateBlock("IronWorks_EquipmentShop", worldRoot.transform, new Vector3(-68f, 5f, 112f), new Vector3(12f, 10f, 34f), buildingMat, true);
-            DockBayTrigger dockHeavyHaul = BuildDockBay(worldRoot.transform, "IronWorks Oversize RGN Staging Pad", DockDifficulty.HeavyHaulOversizePad,
+            DockBayTrigger dockHeavyHaul = BuildDockBay(worldRoot.transform, BuiltDockIds.IronWorksHeavyPad, "IronWorks Oversize RGN Staging Pad", DockDifficulty.HeavyHaulOversizePad,
                 new Vector3(-44f, 0.14f, 112f), Quaternion.Euler(0f, 90f, 0f), 22.0f, 4.6f, lit);
 
             // === 4 DETAILED PACIFIC NORTHWEST RURAL BACKCOUNTRY ZONES ===
@@ -319,6 +319,7 @@ namespace AmericanDiesel.Runtime.Bootstrap
 
         private DockBayTrigger BuildDockBay(
             Transform parent,
+            string dockId,
             string depotName,
             DockDifficulty difficulty,
             Vector3 centerPos,
@@ -338,7 +339,7 @@ namespace AmericanDiesel.Runtime.Bootstrap
             Renderer stopPlate = CreateBlock("DockStopLine", root.transform, new Vector3(0f, 0.08f, -lengthMeters * 0.5f), new Vector3(widthMeters, 0.16f, 0.35f), railMat, false).GetComponent<Renderer>();
 
             DockBayTrigger dock = root.AddComponent<DockBayTrigger>();
-            dock.Configure(depotName, difficulty, new Renderer[] { leftRail, rightRail, stopPlate });
+            dock.Configure(dockId, depotName, difficulty, new Renderer[] { leftRail, rightRail, stopPlate });
             return dock;
         }
 
