@@ -89,8 +89,7 @@ namespace AmericanDiesel.Runtime.Vehicle
         private static void ApplyMirrorMaterial(Renderer glassRenderer, RenderTexture rt)
         {
             if (glassRenderer == null || rt == null) return;
-            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit");
-            if (unlit == null) unlit = Shader.Find("Unlit/Texture");
+            Shader unlit = AmericanDiesel.Runtime.Rendering.RuntimeShaderLibrary.GetUnlitTextureShader();
             Material mat = new Material(unlit);
             if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", rt);
             if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", rt);

@@ -104,7 +104,7 @@ namespace AmericanDiesel.Runtime.Traffic
         private void EnsureMaterials()
         {
             if (_greenMat != null) return;
-            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
+            Shader unlit = AmericanDiesel.Runtime.Rendering.RuntimeShaderLibrary.GetUnlitColorShader();
             _greenMat = MakeLampMat(unlit, new Color(0.10f, 0.92f, 0.28f));
             _yellowMat = MakeLampMat(unlit, new Color(1.0f, 0.78f, 0.08f));
             _redMat = MakeLampMat(unlit, new Color(0.95f, 0.12f, 0.10f));

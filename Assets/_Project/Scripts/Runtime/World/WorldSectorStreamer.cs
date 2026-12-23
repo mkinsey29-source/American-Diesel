@@ -31,7 +31,7 @@ namespace AmericanDiesel.Runtime.World
         public void Initialize(Transform anchor, TargetPlatformTier? overrideTier = null)
         {
             playerAnchor = anchor;
-            _litShader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            _litShader = AmericanDiesel.Runtime.Rendering.RuntimeShaderLibrary.GetLitShader();
 
             if (overrideTier.HasValue)
             {

@@ -163,7 +163,7 @@ namespace AmericanDiesel.Runtime.Traffic
         private void EnsureBrakeMaterials()
         {
             if (_brakeOffMat != null) return;
-            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
+            Shader unlit = AmericanDiesel.Runtime.Rendering.RuntimeShaderLibrary.GetUnlitColorShader();
             _brakeOffMat = new Material(unlit);
             _brakeOnMat = new Material(unlit);
             SetMatColor(_brakeOffMat, new Color(0.28f, 0.04f, 0.04f));
