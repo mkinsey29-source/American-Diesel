@@ -112,6 +112,7 @@ namespace AmericanDiesel.Simulation
     {
         public float Throttle;               // 0..1
         public float Brake;                  // 0..1
+        public float ServiceBrakeFadeLoss;   // 0 = cool full brakes, up to 0.70 = thermal brake fade loss
         public DriveMode Mode;
         public bool ParkingBrake;
         public bool GearHoldEnabled;         // For DT12 automated: locks current gear so it won't upshift
@@ -130,11 +131,12 @@ namespace AmericanDiesel.Simulation
         public float GearMaxGovernedSpeedMph;
         public bool IsGovernorLimiting;
         public float TotalWheelDriveTorqueNm;
-        public float TotalServiceBrakeTorqueNm;
-        public float JakeBrakeActiveIntensity; // 0..1
-        public float AirPressurePsi;           // 0..125 PSI
-        public bool IsLowAirWarning;           // < 60 PSI buzzer + dash red lamp
-        public bool AreSpringBrakesLocked;     // < 30 PSI emergency pop-out until rebuilt > 65 PSI
+        public float TotalServiceBrakeTorqueNm;  // Service & parking air brakes ONLY (all tractor & trailer wheels)
+        public float EngineBrakeDriveTorqueNm;   // Jake brake & engine overspeed drag (rear drive wheels ONLY!)
+        public float JakeBrakeActiveIntensity;   // 0..1
+        public float AirPressurePsi;             // 0..125 PSI
+        public bool IsLowAirWarning;             // < 60 PSI buzzer + dash red lamp
+        public bool AreSpringBrakesLocked;       // < 30 PSI emergency pop-out until rebuilt > 65 PSI
         public float FuelRemainingLiters;
         public float SpeedMph;
         public bool IsLowRangeActive;
@@ -144,8 +146,8 @@ namespace AmericanDiesel.Simulation
     /// Authentic heavy American diesel drivetrain simulation:
     /// - Per-transmission behavior (DT12 Automated with skip-shift & Gear Hold vs. Eaton 10/13/18-speed manuals)
     /// - Strict per-gear RPM governor capping speed even at 100% full throttle
-    /// - 3-Stage Jake Brake compression retarding
-    /// - Dual-circuit Air Brake PSI system with compressor recharge, <60 PSI warning, and <30 PSI spring brake lock!
+    /// - 3-Stage Jake Brake compression retarding (applied strictly to rear drive wheels)
+    /// - Dual-circuit Air Brake PSI system with thermal brake fade, <60 PSI warning, and <30 PSI spring brake lock!
     /// </summary>
     public sealed class DrivetrainSimulation
     {
@@ -164,13 +166,23 @@ namespace AmericanDiesel.Simulation
         private float _shiftCooldown;
         private float _previousBrakeInput;
 
-        public DrivetrainSimulation(DrivetrainConfig config)
+        public DrivetrainSimulation(
+            DrivetrainConfig config,
+            float? preservedFuelLiters = null,
+            float? preservedAirPressurePsi = null)
         {
             _config = config ?? throw new ArgumentNullException(nameof(config));
             _forwardRatios = _config.GetForwardGearRatios();
             _currentRpm = _config.IdleRpm;
             _currentGear = _config.IsAutomatedTransmission ? 1 : 1;
-            _fuelLiters = _config.FuelCapacityLiters;
+            _fuelLiters = preservedFuelLiters.HasValue
+                ? Clamp(preservedFuelLiters.Value, 0f, _config.FuelCapacityLiters)
+                : _config.FuelCapacityLiters;
+            if (preservedAirPressurePsi.HasValue)
+            {
+                _airPressurePsi = Clamp(preservedAirPressurePsi.Value, 0f, MaxAirPressurePsi);
+                _springBrakesPoppedOut = _airPressurePsi < SpringBrakeLockThresholdPsi;
+            }
         }
 
         public DrivetrainConfig Config => _config;
@@ -182,6 +194,23 @@ namespace AmericanDiesel.Simulation
         public float CurrentRpm => _currentRpm;
 
         public void RefuelFull() => _fuelLiters = _config.FuelCapacityLiters;
+
+        /// <summary>
+        /// Splits service brakes across all tractor wheels and restricts Jake / engine brake
+        /// retarding strictly to rear drive wheels (never steer axle or trailer wheels).
+        /// </summary>
+        public static float ComputeWheelBrakeTorqueNm(
+            bool isRearDriveAxle,
+            int totalTractorWheels,
+            int rearDriveWheels,
+            DrivetrainOutput output)
+        {
+            int safeTotal = Math.Max(1, totalTractorWheels);
+            int safeDrive = Math.Max(1, rearDriveWheels);
+            float serviceShare = output.TotalServiceBrakeTorqueNm / safeTotal;
+            float engineBrakeShare = isRearDriveAxle ? (output.EngineBrakeDriveTorqueNm / safeDrive) : 0f;
+            return serviceShare + engineBrakeShare;
+        }
 
         public void AddFuel(float liters)
         {
@@ -316,11 +345,13 @@ namespace AmericanDiesel.Simulation
                 jakeBrakeTorque = _config.MaxJakeBrakeTorqueNm * jakeIntensity;
             }
 
-            // Service brakes scale with available air pressure (until spring brakes lock!)
+            // Service brakes scale with available air pressure AND thermal brake fade (until spring brakes lock!)
             float airBrakeEffectiveness = Clamp(_airPressurePsi / 85f, 0.25f, 1.0f);
+            float thermalFadeEffectiveness = Clamp(1f - input.ServiceBrakeFadeLoss, 0.25f, 1.0f);
             float serviceBrakeTorque = effectiveParkingLock
                 ? _config.MaxBrakeTorqueNm * 1.35f
-                : (brake * _config.MaxBrakeTorqueNm * airBrakeEffectiveness + jakeBrakeTorque + overspeedEngineDragNm);
+                : (brake * _config.MaxBrakeTorqueNm * airBrakeEffectiveness * thermalFadeEffectiveness);
+            float engineBrakeDriveTorque = effectiveParkingLock ? 0f : (jakeBrakeTorque + overspeedEngineDragNm);
 
             // 5. Diesel Fuel Burn
             if (_fuelLiters > 0f)
@@ -339,6 +370,7 @@ namespace AmericanDiesel.Simulation
                 IsGovernorLimiting = governorLimiting,
                 TotalWheelDriveTorqueNm = totalWheelDriveTorque,
                 TotalServiceBrakeTorqueNm = serviceBrakeTorque,
+                EngineBrakeDriveTorqueNm = engineBrakeDriveTorque,
                 JakeBrakeActiveIntensity = jakeIntensity,
                 AirPressurePsi = _airPressurePsi,
                 IsLowAirWarning = _airPressurePsi < LowAirWarningThresholdPsi,

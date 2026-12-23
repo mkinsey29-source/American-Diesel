@@ -65,6 +65,7 @@ namespace AmericanDiesel.Runtime.Vehicle
         private bool _wipersOn;
         private bool _tireChainsActive;
         private float _attachedTrailerMassKg;
+        private float _brakeEffectivenessMultiplier = 1.0f;
 
         public DrivetrainOutput Telemetry => _lastOutput;
         public SurfacePhysicsResult CurrentSurfaceStats => _currentSurfaceStats;
@@ -90,6 +91,7 @@ namespace AmericanDiesel.Runtime.Vehicle
         public float FuelCapacityLiters => _drivetrain != null ? _drivetrain.FuelCapacityLiters : 680f;
         public float FuelNormalized => FuelCapacityLiters > 0f ? Mathf.Clamp01(FuelRemainingLiters / FuelCapacityLiters) : 0f;
         public bool IsLowFuel => FuelNormalized < 0.15f;
+        public float BrakeEffectivenessMultiplier => _brakeEffectivenessMultiplier;
 
         private void Awake()
         {
@@ -101,6 +103,11 @@ namespace AmericanDiesel.Runtime.Vehicle
         public void SetAttachedTrailerMass(float trailerMassKg)
         {
             _attachedTrailerMassKg = Mathf.Max(0f, trailerMassKg);
+        }
+
+        public void SetBrakeEffectivenessMultiplier(float effectivenessMultiplier)
+        {
+            _brakeEffectivenessMultiplier = Mathf.Clamp(effectivenessMultiplier, 0.25f, 1.0f);
         }
 
         public void ConfigureRuntimeParts(
@@ -121,6 +128,9 @@ namespace AmericanDiesel.Runtime.Vehicle
 
         public void InitializeFromConfig(TruckBuildConfig config)
         {
+            float? preservedFuel = _drivetrain != null ? _drivetrain.FuelLiters : (float?)null;
+            float? preservedAir = _drivetrain != null ? _drivetrain.AirPressurePsi : (float?)null;
+
             buildConfig = config ?? new TruckBuildConfig();
             TruckCustomizationValidator.SanitizeToDutyClass(buildConfig);
             if (_rb == null) _rb = GetComponent<Rigidbody>();
@@ -141,7 +151,7 @@ namespace AmericanDiesel.Runtime.Vehicle
                 FinalDriveRatio = buildConfig.DutyClass == TruckDutyClass.SevereVocational ? 4.10f : 3.55f,
                 FuelCapacityLiters = tankLiters
             };
-            _drivetrain = new DrivetrainSimulation(drivetrainConfig);
+            _drivetrain = new DrivetrainSimulation(drivetrainConfig, preservedFuel, preservedAir);
 
             _driveMode = drivetrainConfig.IsAutomatedTransmission ? DriveMode.DriveAuto : DriveMode.SequentialManual;
             _requestedManualGear = 1;
@@ -298,6 +308,7 @@ namespace AmericanDiesel.Runtime.Vehicle
             {
                 Throttle = shapedThrottle,
                 Brake = _brakeInput,
+                ServiceBrakeFadeLoss = Mathf.Clamp01(1f - _brakeEffectivenessMultiplier),
                 Mode = _driveMode,
                 ParkingBrake = _parkingBrake,
                 GearHoldEnabled = _gearHoldEnabled,
@@ -319,17 +330,19 @@ namespace AmericanDiesel.Runtime.Vehicle
             _currentSteerAngleDeg = _smoothedSteer * maxSteer;
 
             int drivenWheelCount = 0;
+            int rearDriveWheelCount = 0;
             for (int i = 0; i < wheels.Length; i++)
             {
                 if (IsWheelDriven(wheels[i])) drivenWheelCount++;
+                if (wheels[i].IsRearDriveAxle) rearDriveWheelCount++;
             }
             drivenWheelCount = Mathf.Max(1, drivenWheelCount);
+            rearDriveWheelCount = Mathf.Max(1, rearDriveWheelCount);
 
             if (_damageController == null) _damageController = GetComponent<TruckDamageController>();
             float engineHealthMult = _damageController != null ? _damageController.EnginePowerMultiplier : 1.0f;
 
             float torquePerWheel = (_lastOutput.TotalWheelDriveTorqueNm * engineHealthMult) / drivenWheelCount;
-            float brakePerWheel = _lastOutput.TotalServiceBrakeTorqueNm / wheels.Length;
             float weatherWetness = WeatherManager.Instance != null ? WeatherManager.Instance.Wetness : 0f;
 
             TerrainSurfaceType worstSurface = TerrainSurfaceType.Asphalt;
@@ -398,7 +411,11 @@ namespace AmericanDiesel.Runtime.Vehicle
                 }
 
                 slot.Collider.motorTorque = appliedTorque;
-                slot.Collider.brakeTorque = brakePerWheel;
+                slot.Collider.brakeTorque = DrivetrainSimulation.ComputeWheelBrakeTorqueNm(
+                    slot.IsRearDriveAxle,
+                    wheels.Length,
+                    rearDriveWheelCount,
+                    _lastOutput);
 
                 if (slot.VisualMesh != null)
                 {

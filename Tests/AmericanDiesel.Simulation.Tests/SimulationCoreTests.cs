@@ -38,6 +38,14 @@ namespace AmericanDiesel.Simulation.Tests
             Run("MultitouchZoneEvaluator_SupportsSimultaneousSteerAndGas", TestMultitouchSimultaneousSteerAndGas);
             Run("DeliveryLoop_RejectsNoPickupNoTrailerWrongDockAndRepeatPayout", TestDeliveryLoopGuards);
             Run("StarterContracts_HaveExplicitValidDistinctPickupAndDeliveryDockIds", TestStarterContractsExplicitDockIds);
+            Run("BackingBonus_CreditsPlayerCashMatchingTotalPayout", TestBackingBonusCreditsPlayerCash);
+            Run("FuelPurchase_IsFrameRateIndependentAcross60FpsPumping", TestFuelPurchaseIsFrameRateIndependent);
+            Run("DrivetrainRebuild_PreservesFuelAndAirPressureOnCustomization", TestDrivetrainRebuildPreservesFuelAndAir);
+            Run("WreckerRecovery_RecordsDebtBelowFeeAndRepaysOnNextDelivery", TestWreckerRecoveryDebtBelowFee);
+            Run("ThermalBrakeFade_ReducesActualServiceBrakeTorque", TestThermalBrakeFadeReducesServiceBrakeTorque);
+            Run("JakeBrake_AppliesStrictlyToRearDriveWheelsNotSteerOrTrailer", TestJakeBrakeAppliesOnlyToRearDriveWheels);
+            Run("CargoCenterOfGravity_UsesActiveContractHeightForRolloverRisk", TestCargoCogHeightAffectsRolloverRisk);
+            Run("TrailerOnlyDamage_IsDetectedAsRepairableAtFuelStop", TestTrailerOnlyDamageIsRepairableAtFuelStop);
 
             Console.WriteLine($"\nAmerican Diesel Simulation Tests: {_passed} passed, {_failed} failed.");
             return _failed == 0 ? 0 : 1;
@@ -148,8 +156,10 @@ namespace AmericanDiesel.Simulation.Tests
             }, 0.02f);
 
             Assert(jake3.JakeBrakeActiveIntensity > jake1.JakeBrakeActiveIntensity * 2.5f &&
-                   jake3.TotalServiceBrakeTorqueNm > jake1.TotalServiceBrakeTorqueNm * 2.2f,
-                "Stage 3 Jake Brake should retard substantially harder than Stage 1.");
+                   jake3.EngineBrakeDriveTorqueNm > jake1.EngineBrakeDriveTorqueNm * 2.2f &&
+                   jake1.TotalServiceBrakeTorqueNm == 0f &&
+                   jake3.TotalServiceBrakeTorqueNm == 0f,
+                "Stage 3 Jake Brake should retard substantially harder than Stage 1 via EngineBrakeDriveTorqueNm with zero service-brake bleed.");
         }
 
         private static void TestDt12AutoAndGearHold()
@@ -606,6 +616,191 @@ namespace AmericanDiesel.Simulation.Tests
             VocationalContract timber = contracts.First(c => c.Id == "timber_01");
             Assert(timber.PickupDockId == BuiltDockIds.TimberRidgeLanding && timber.DeliveryDockId == BuiltDockIds.CascadeSawmill,
                 "timber_01 must pick up at Timber Ridge Landing and deliver at Cascade Sawmill.");
+        }
+
+        // Fix PR 4 — Item 4.1: Backing bonus must be credited to PlayerCash and match TotalPayout
+        private static void TestBackingBonusCreditsPlayerCash()
+        {
+            var econ = new ContractEconomyManager(startingCash: 10000, startingRep: 0);
+            VocationalContract reefer = ContractEconomyManager.CreateStarterContracts().First(c => c.Id == "reefer_01");
+            econ.AcceptContract(reefer);
+            Assert(econ.TryConfirmPickup(reefer.PickupDockId, true, false, out _), "Pickup should succeed.");
+
+            // Clean dry reefer_01 delivery with 15% StandardSightSide90 backing bonus: $3600 + $540 clean + $540 backing = $4680
+            Assert(econ.TryCompleteActiveContract(
+                reefer.DeliveryDockId, true, false, cargoDamagePercent: 0f, weatherWetness: 0f,
+                out ContractCompletionResult res, out _, backingDifficultyBonusRate: 0.15f),
+                "Delivery should succeed.");
+
+            Assert(res.BackingBonus == 540 && res.TotalPayout == 4680 && res.NetCashCredited == 4680,
+                $"Expected BackingBonus $540 and TotalPayout $4680, got BackingBonus={res.BackingBonus}, Total={res.TotalPayout}.");
+            Assert(econ.PlayerCash == 14680,
+                $"PlayerCash must increase by full $4,680 (expected $14,680, got ${econ.PlayerCash}).");
+        }
+
+        // Fix PR 4 — Item 4.2: Fuel pumping cost must not depend on frame rate
+        private static void TestFuelPurchaseIsFrameRateIndependent()
+        {
+            var singleEcon = new ContractEconomyManager(startingCash: 5000);
+            Assert(singleEcon.TryPurchaseFuel(400f, 4.19f, out float singleLiters, out int singleCost),
+                "Single 400 L purchase should succeed.");
+
+            var sixtyFpsEcon = new ContractEconomyManager(startingCash: 5000);
+            float totalLiters = 0f;
+            int totalCost = 0;
+            float perFrameLiters = 400f / 600f; // 10 seconds at 60 FPS
+            for (int i = 0; i < 600; i++)
+            {
+                Assert(sixtyFpsEcon.TryPurchaseFuel(perFrameLiters, 4.19f, out float pumped, out int frameCost),
+                    $"Frame {i} fuel step should succeed.");
+                totalLiters += pumped;
+                totalCost += frameCost;
+            }
+
+            Assert(Math.Abs(totalLiters - singleLiters) < 0.05f,
+                $"Total pumped liters mismatch: single={singleLiters:0.00}, 60fps={totalLiters:0.00}.");
+            Assert(totalCost == singleCost && sixtyFpsEcon.PlayerCash == singleEcon.PlayerCash,
+                $"60 FPS fuel cost (${totalCost}) must equal single purchase cost (${singleCost}).");
+        }
+
+        // Fix PR 4 — Item 4.3: Rebuilding drivetrain on customization preserves fuel & air pressure
+        private static void TestDrivetrainRebuildPreservesFuelAndAir()
+        {
+            var original = new DrivetrainSimulation(new DrivetrainConfig { FuelCapacityLiters = 850f });
+            // Burn some fuel & fan air brakes
+            for (int i = 0; i < 12; i++)
+            {
+                original.Step(new DrivetrainInput { Throttle = 0.8f, Brake = (i % 2 == 0) ? 1f : 0f, Mode = DriveMode.DriveAuto, ForwardSpeedMps = 10f }, 0.25f);
+            }
+            float fuelBefore = original.FuelLiters;
+            float airBefore = original.AirPressurePsi;
+            Assert(fuelBefore < 850f && airBefore < 118f, "Setup should drain both fuel and air pressure.");
+
+            // Rebuilding with larger tank preserves exact fuel & air
+            var rebuiltLarger = new DrivetrainSimulation(new DrivetrainConfig { FuelCapacityLiters = 1050f }, fuelBefore, airBefore);
+            Assert(Math.Abs(rebuiltLarger.FuelLiters - fuelBefore) < 0.01f && Math.Abs(rebuiltLarger.AirPressurePsi - airBefore) < 0.01f,
+                "Customization rebuild must preserve fuel and air pressure rather than refilling.");
+
+            // Rebuilding with smaller tank clamps fuel to new capacity without refilling above old amount
+            var rebuiltSmaller = new DrivetrainSimulation(new DrivetrainConfig { FuelCapacityLiters = 600f }, fuelBefore, airBefore);
+            Assert(rebuiltSmaller.FuelLiters <= 600f && Math.Abs(rebuiltSmaller.FuelLiters - Math.Min(fuelBefore, 600f)) < 0.01f,
+                "Smaller tank swap must clamp preserved fuel to new capacity.");
+        }
+
+        // Fix PR 4 — Item 4.4: Wrecker recovery below $850 records debt instead of being free
+        private static void TestWreckerRecoveryDebtBelowFee()
+        {
+            var econ = new ContractEconomyManager(startingCash: 200, startingRep: 0);
+            econ.ChargeWreckerRecovery(RolloverAndRecoverySimulation.HeavyWreckerRecoveryFeeUsd, out int paidNow, out int addedDebt);
+
+            Assert(paidNow == 200 && addedDebt == 650 && econ.PlayerCash == 0 && econ.WreckerDebtUsd == 650,
+                $"Expected $200 cash paid and $650 wrecker debt, got cashPaid={paidNow}, debt={econ.WreckerDebtUsd}.");
+
+            // Completing next delivery automatically deducts the $650 wrecker tab
+            VocationalContract load = ContractEconomyManager.CreateStarterContracts().First(c => c.Id == "dryvan_01");
+            econ.AcceptContract(load);
+            Assert(econ.TryConfirmPickup(load.PickupDockId, true, false, out _), "Pickup should succeed.");
+            Assert(econ.TryCompleteActiveContract(load.DeliveryDockId, true, false, 0f, 0f, out ContractCompletionResult res, out _),
+                "Delivery should succeed.");
+
+            Assert(res.WreckerDebtDeducted == 650 && econ.WreckerDebtUsd == 0 && econ.PlayerCash == res.TotalPayout - 650,
+                "Next delivery payout must automatically settle WreckerDebtUsd.");
+        }
+
+        // Fix PR 4 — Item 4.5: Overheated downhill brake fade must reduce actual service brake torque
+        private static void TestThermalBrakeFadeReducesServiceBrakeTorque()
+        {
+            var downhill = new DownhillStabilitySimulation();
+            DownhillStabilityOutput heated = default;
+            for (int i = 0; i < 160; i++)
+            {
+                heated = downhill.Step(new DownhillStabilityInput
+                {
+                    ServiceBrakeInput = 1.0f, SpeedMps = 20f, GrossCombinationMassKg = 54000f,
+                    GradeSlopeSin = -0.10f, SurfaceForwardGrip = 0.7f
+                }, 0.05f);
+            }
+            Assert(heated.BrakeEffectivenessMultiplier < 0.75f, "Sustained downhill braking must overheat brakes.");
+
+            var coolDrivetrain = new DrivetrainSimulation(new DrivetrainConfig());
+            var hotDrivetrain = new DrivetrainSimulation(new DrivetrainConfig());
+
+            DrivetrainOutput coolOut = coolDrivetrain.Step(new DrivetrainInput
+            {
+                Brake = 1.0f, ServiceBrakeFadeLoss = 0f, Mode = DriveMode.DriveAuto, ForwardSpeedMps = 18f
+            }, 0.02f);
+            DrivetrainOutput hotOut = hotDrivetrain.Step(new DrivetrainInput
+            {
+                Brake = 1.0f, ServiceBrakeFadeLoss = 1f - heated.BrakeEffectivenessMultiplier, Mode = DriveMode.DriveAuto, ForwardSpeedMps = 18f
+            }, 0.02f);
+
+            Assert(hotOut.TotalServiceBrakeTorqueNm < coolOut.TotalServiceBrakeTorqueNm * 0.80f,
+                $"Brake fade must measurably reduce service brake torque (cool={coolOut.TotalServiceBrakeTorqueNm:0}, hot={hotOut.TotalServiceBrakeTorqueNm:0}).");
+        }
+
+        // Fix PR 4 — Item 4.6: Jake brake applies strictly to rear drive wheels (never front steer or trailer wheels)
+        private static void TestJakeBrakeAppliesOnlyToRearDriveWheels()
+        {
+            var sim = new DrivetrainSimulation(new DrivetrainConfig { Transmission = TransmissionType.Eaton18SpeedHeavyManual });
+            DrivetrainOutput jakeOnly = default;
+            for (int i = 0; i < 10; i++)
+            {
+                jakeOnly = sim.Step(new DrivetrainInput
+                {
+                    Throttle = 0f, Brake = 0f, Mode = DriveMode.SequentialManual,
+                    RequestedManualGear = 11, JakeBrakeStage = 3, ForwardSpeedMps = 12f
+                }, 0.05f);
+            }
+
+            Assert(jakeOnly.EngineBrakeDriveTorqueNm > 1000f, "Stage 3 Jake must produce strong EngineBrakeDriveTorqueNm.");
+            Assert(jakeOnly.TotalServiceBrakeTorqueNm == 0f, "Jake-only deceleration must output 0 TotalServiceBrakeTorqueNm so trailer brakes stay off.");
+
+            float steerWheelBrake = DrivetrainSimulation.ComputeWheelBrakeTorqueNm(
+                isRearDriveAxle: false, totalTractorWheels: 6, rearDriveWheels: 4, jakeOnly);
+            float rearDriveWheelBrake = DrivetrainSimulation.ComputeWheelBrakeTorqueNm(
+                isRearDriveAxle: true, totalTractorWheels: 6, rearDriveWheels: 4, jakeOnly);
+
+            Assert(steerWheelBrake == 0f && rearDriveWheelBrake > 250f,
+                $"Jake brake must apply 0 Nm to front steer wheels ({steerWheelBrake:0}) and positive torque to rear drive wheels ({rearDriveWheelBrake:0}).");
+        }
+
+        // Fix PR 4 — Item 4.7: Rollover risk must use real active contract cargo CoG height
+        private static void TestCargoCogHeightAffectsRolloverRisk()
+        {
+            VocationalContract timber = ContractEconomyManager.CreateStarterContracts().First(c => c.Id == "timber_01");
+            VocationalContract heavy = ContractEconomyManager.CreateStarterContracts().First(c => c.Id == "heavyhaul_01");
+
+            float unloadedCog = RolloverAndRecoverySimulation.ResolveActiveCargoCogMeters(timber, ContractLifecycleState.AssignedAwaitingPickup);
+            float loadedTimberCog = RolloverAndRecoverySimulation.ResolveActiveCargoCogMeters(timber, ContractLifecycleState.LoadedEnRoute);
+            float loadedLowboyCog = RolloverAndRecoverySimulation.ResolveActiveCargoCogMeters(heavy, ContractLifecycleState.LoadedEnRoute);
+
+            Assert(Math.Abs(unloadedCog - RolloverAndRecoverySimulation.UnloadedCenterOfGravityMeters) < 0.01f,
+                "Unloaded/assigned contract must use unloaded CoG height.");
+            Assert(Math.Abs(loadedTimberCog - 2.35f) < 0.01f && loadedTimberCog > loadedLowboyCog,
+                "Loaded timber_01 must resolve its real 2.35m CoG height (higher than heavy lowboy 1.75m).");
+
+            var simTimber = new RolloverAndRecoverySimulation();
+            var simLowboy = new RolloverAndRecoverySimulation();
+            RolloverAndStuckOutput outTimber = simTimber.Step(new RolloverInput { TrailerRollDegrees = 18f, CargoCenterOfGravityMeters = loadedTimberCog }, 0.05f);
+            RolloverAndStuckOutput outLowboy = simLowboy.Step(new RolloverInput { TrailerRollDegrees = 18f, CargoCenterOfGravityMeters = loadedLowboyCog }, 0.05f);
+
+            Assert(outTimber.TipRiskNormalized > outLowboy.TipRiskNormalized,
+                "High-CoG timber load must register higher tip risk than low-CoG lowboy at the same roll angle.");
+        }
+
+        // Fix PR 4 — Item 4.8: Trailer-only damage must be detected as repairable at the fuel stop
+        private static void TestTrailerOnlyDamageIsRepairableAtFuelStop()
+        {
+            var dmg = new TruckDamageSimulation();
+            dmg.RecordImpact(DamageZone.TrailerStructure, impactSpeedMps: 5.0f, hitObjectLabel: "Dock Bollard");
+
+            Assert(dmg.OverallTractorDamage == 0f, "Tractor damage should remain 0 when only trailer is hit.");
+            Assert(dmg.HasAnyRepairableDamage && dmg.EstimateRepairCostUsd() > 0,
+                "Trailer-only damage must flag HasAnyRepairableDamage and estimate a positive repair cost.");
+
+            dmg.RepairAll();
+            Assert(!dmg.HasAnyRepairableDamage && dmg.EstimateRepairCostUsd() == 0,
+                "RepairAll must clear trailer-only damage back to 0.");
         }
 
         private static void Run(string name, Action test)

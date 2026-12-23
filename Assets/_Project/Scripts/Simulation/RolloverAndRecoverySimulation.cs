@@ -30,9 +30,20 @@ namespace AmericanDiesel.Simulation
     {
         public const int HeavyWreckerRecoveryFeeUsd = 850;
         public const float MaxWinchReachMeters = 32f;
+        public const float UnloadedCenterOfGravityMeters = 1.45f;
 
         private float _stuckTimer;
         private float _rolledOverTimer;
+
+        public static float ResolveActiveCargoCogMeters(VocationalContract contract, ContractLifecycleState state)
+        {
+            if (contract == null || state != ContractLifecycleState.LoadedEnRoute)
+            {
+                return UnloadedCenterOfGravityMeters;
+            }
+            float raw = contract.CargoCenterOfGravityHeightMeters;
+            return raw > 0f ? Clamp(raw, 1.2f, 2.8f) : UnloadedCenterOfGravityMeters;
+        }
 
         public void ResetState()
         {
