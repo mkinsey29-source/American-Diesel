@@ -141,6 +141,8 @@ namespace AmericanDiesel.Simulation
                 excess > 0.5f);
         }
 
+        public bool HasAnyRepairableDamage => EstimateRepairCostUsd() > 0;
+
         public int EstimateRepairCostUsd()
         {
             float sum = _zoneDamage[0] * 4200f

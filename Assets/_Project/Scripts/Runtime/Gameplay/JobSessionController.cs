@@ -17,6 +17,7 @@ namespace AmericanDiesel.Runtime.Gameplay
         [SerializeField] private TruckController playerTruck;
         [SerializeField] private TrailerHitchController activeTrailer;
         [SerializeField] private TruckDamageController damageController;
+        [SerializeField] private TruckRolloverAndWinchController rolloverWinch;
         [SerializeField] private DockBayTrigger[] dockBays;
 
         private ContractEconomyManager _economy;
@@ -52,12 +53,14 @@ namespace AmericanDiesel.Runtime.Gameplay
             TruckController truck,
             TrailerHitchController trailer,
             DockBayTrigger[] docks,
-            TruckDamageController damage = null)
+            TruckDamageController damage = null,
+            TruckRolloverAndWinchController rollover = null)
         {
             playerTruck = truck;
             activeTrailer = trailer;
             dockBays = docks;
             damageController = damage != null ? damage : (truck != null ? truck.GetComponent<TruckDamageController>() : null);
+            rolloverWinch = rollover != null ? rollover : (truck != null ? truck.GetComponent<TruckRolloverAndWinchController>() : null);
 
             if (_economy == null) _economy = new ContractEconomyManager(startingCash: 15000, startingRep: 0);
             if (_contracts == null || _contracts.Count == 0) _contracts = ContractEconomyManager.CreateStarterContracts();
@@ -103,7 +106,7 @@ namespace AmericanDiesel.Runtime.Gameplay
                     activeTrailer.ConfigureForTrailerAndCargo(
                         contract.TrailerType,
                         cargoMassKg: 0f,
-                        cargoCogHeightMeters: 1.45f);
+                        cargoCogHeightMeters: RolloverAndRecoverySimulation.UnloadedCenterOfGravityMeters);
 
                     if (_activePickupDockBay != null)
                     {
@@ -119,6 +122,7 @@ namespace AmericanDiesel.Runtime.Gameplay
                 }
             }
 
+            SyncCargoCenterOfGravity();
             OnContractStateChanged?.Invoke(contract, ActiveContractState);
         }
 
@@ -133,6 +137,19 @@ namespace AmericanDiesel.Runtime.Gameplay
             DockBayTrigger target = ActiveDockBay;
             if (playerTruck == null || target == null) return 0f;
             return Vector3.Distance(playerTruck.transform.position, target.transform.position);
+        }
+
+        private void SyncCargoCenterOfGravity()
+        {
+            if (rolloverWinch == null && playerTruck != null)
+            {
+                rolloverWinch = playerTruck.GetComponent<TruckRolloverAndWinchController>();
+            }
+            if (rolloverWinch != null)
+            {
+                float cog = RolloverAndRecoverySimulation.ResolveActiveCargoCogMeters(ActiveContract, ActiveContractState);
+                rolloverWinch.SetCargoCenterOfGravity(cog);
+            }
         }
 
         private DockBayTrigger FindDockById(string dockId)
@@ -176,6 +193,7 @@ namespace AmericanDiesel.Runtime.Gameplay
                                 contract.CargoCenterOfGravityHeightMeters);
                         }
 
+                        SyncCargoCenterOfGravity();
                         _activeDockAlignment = default;
                         string deliveryName = _activeDeliveryDockBay != null ? _activeDeliveryDockBay.DepotName : contract.DeliveryZone;
                         ShowToast($"LOADED! {contract.Title} ({contract.CargoMassKg / 1000f:0.0}t) -> Deliver to {deliveryName}", 5.5f);
@@ -205,23 +223,26 @@ namespace AmericanDiesel.Runtime.Gameplay
                         cargoDamage,
                         wetness,
                         out ContractCompletionResult result,
-                        out _))
+                        out _,
+                        _activeDockAlignment.DifficultyPayoutBonusRate))
                     {
-                        int backingBonus = Mathf.RoundToInt(result.BasePayout * _activeDockAlignment.DifficultyPayoutBonusRate);
-                        if (backingBonus > 0)
-                        {
-                            result.TotalPayout += backingBonus;
-                        }
-
                         // Unload cargo weight from trailer after delivery
                         if (activeTrailer != null && !isStraightTruck && contract.RequiresTrailer)
                         {
-                            activeTrailer.ConfigureForTrailerAndCargo(contract.TrailerType, 0f, 1.45f);
+                            activeTrailer.ConfigureForTrailerAndCargo(
+                                contract.TrailerType,
+                                0f,
+                                RolloverAndRecoverySimulation.UnloadedCenterOfGravityMeters);
                         }
 
+                        SyncCargoCenterOfGravity();
                         _activeDockAlignment = default;
+
+                        string debtSuffix = result.WreckerDebtDeducted > 0
+                            ? $" | Wrecker Tab -${result.WreckerDebtDeducted:N0}"
+                            : string.Empty;
                         ShowToast(
-                            $"DELIVERED! +${result.TotalPayout:N0} (Dock Bonus +${backingBonus:N0} | Storm +${result.StormBonus:N0}) — Tap NEXT LOAD or visit HQ Dispatch",
+                            $"DELIVERED! +${result.NetCashCredited:N0} (Dock Bonus +${result.BackingBonus:N0} | Storm +${result.StormBonus:N0}{debtSuffix}) — Tap NEXT LOAD",
                             6.5f);
 
                         OnContractCompleted?.Invoke(result);

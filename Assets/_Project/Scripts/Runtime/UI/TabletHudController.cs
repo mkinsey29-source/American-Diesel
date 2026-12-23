@@ -126,6 +126,7 @@ namespace AmericanDiesel.Runtime.UI
                 IsTurningHard = Mathf.Abs(truck.SmoothedSteer) > 0.55f
             };
             _downhillTelemetry = _downhillSim.Step(stabilityInput, Time.fixedDeltaTime);
+            truck.SetBrakeEffectivenessMultiplier(_downhillTelemetry.BrakeEffectivenessMultiplier);
 
             if (_downhillTelemetry.TrailerStabilizingDragN > 10f && trailer != null && trailer.IsAttached)
             {
@@ -453,7 +454,7 @@ namespace AmericanDiesel.Runtime.UI
                     _isPumpingFuel = true;
                 }
 
-                if (damageController != null && damageController.OverallTractorDamage > 0.01f)
+                if (damageController != null && damageController.Simulation != null && damageController.Simulation.HasAnyRepairableDamage)
                 {
                     int repairCost = damageController.Simulation.EstimateRepairCostUsd();
                     if (GUI.Button(new Rect((w + fw) * 0.5f + 10f, promptY, 170f * scale, 46f * scale), $"REPAIR (${repairCost:N0})", _greenButtonStyle))
@@ -487,9 +488,17 @@ namespace AmericanDiesel.Runtime.UI
                 if (GUI.Button(new Rect((w - rw) * 0.5f, promptY, rw, 50f * scale),
                     $"{cause} CALL HEAVY WRECKER (${RolloverAndRecoverySimulation.HeavyWreckerRecoveryFeeUsd})", _warnButtonStyle))
                 {
-                    jobSession?.Economy?.TrySpendCash(RolloverAndRecoverySimulation.HeavyWreckerRecoveryFeeUsd);
+                    int paidNow = 0;
+                    int addedDebt = 0;
+                    jobSession?.Economy?.ChargeWreckerRecovery(
+                        RolloverAndRecoverySimulation.HeavyWreckerRecoveryFeeUsd,
+                        out paidNow,
+                        out addedDebt);
                     rolloverWinch.ExecuteHeavyWreckerRecovery();
-                    jobSession?.ShowToast("Heavy Wrecker recovered your rig to the nearest solid rural turnout!", 4.5f);
+                    string toast = addedDebt > 0
+                        ? $"Heavy Wrecker recovered your rig! Paid ${paidNow:N0} now, ${addedDebt:N0} added to wrecker tab."
+                        : $"Heavy Wrecker recovered your rig for ${paidNow:N0}!";
+                    jobSession?.ShowToast(toast, 5.0f);
                 }
             }
         }

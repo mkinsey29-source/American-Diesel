@@ -216,21 +216,27 @@ namespace AmericanDiesel.Simulation
         public int BasePayout { get; set; }
         public int StormBonus { get; set; }
         public int CleanDeliveryBonus { get; set; }
+        public int BackingBonus { get; set; }
         public int DamagePenalty { get; set; }
+        public int WreckerDebtDeducted { get; set; }
         public int TotalPayout { get; set; }
+        public int NetCashCredited { get; set; }
         public int ReputationEarned { get; set; }
     }
 
     /// <summary>
     /// Tracks active contracts, explicit pickup/delivery lifecycle states, player cash,
-    /// diesel fueling transactions, and vocational reputation.
+    /// wrecker recovery debt, frame-rate-independent diesel fueling, and vocational reputation.
     /// </summary>
     public sealed class ContractEconomyManager
     {
         public const float LitersPerUsGallon = 3.78541f;
         public const float DefaultDieselPricePerGallon = 4.15f;
 
+        private double _fuelFractionalDebtDollars;
+
         public int PlayerCash { get; private set; }
+        public int WreckerDebtUsd { get; private set; }
         public int VocationalReputation { get; private set; }
         public VocationalContract ActiveContract { get; private set; }
         public ContractLifecycleState ActiveContractState { get; private set; } = ContractLifecycleState.None;
@@ -422,7 +428,8 @@ namespace AmericanDiesel.Simulation
             float cargoDamagePercent,
             float weatherWetness,
             out ContractCompletionResult result,
-            out string failureReason)
+            out string failureReason,
+            float backingDifficultyBonusRate = 0f)
         {
             result = null;
             failureReason = string.Empty;
@@ -450,16 +457,22 @@ namespace AmericanDiesel.Simulation
 
             float clampedDamage = cargoDamagePercent < 0f ? 0f : (cargoDamagePercent > 1f ? 1f : cargoDamagePercent);
             float clampedWetness = weatherWetness < 0f ? 0f : (weatherWetness > 1f ? 1f : weatherWetness);
+            float clampedBackingRate = backingDifficultyBonusRate < 0f ? 0f : backingDifficultyBonusRate;
 
             int basePay = ActiveContract.BasePayout;
             int stormBonus = clampedWetness >= 0.55f ? (int)Math.Round(basePay * 0.25f) : 0;
             int cleanBonus = clampedDamage <= 0.02f ? (int)Math.Round(basePay * 0.15f) : 0;
+            int backingBonus = clampedBackingRate > 0f ? (int)Math.Round(basePay * clampedBackingRate) : 0;
             int penalty = (int)Math.Round(basePay * clampedDamage * 0.65f);
 
-            int total = Math.Max(250, basePay + stormBonus + cleanBonus - penalty);
+            int total = Math.Max(250, basePay + stormBonus + cleanBonus + backingBonus - penalty);
+            int debtRepaid = Math.Min(WreckerDebtUsd, total);
+            WreckerDebtUsd -= debtRepaid;
+            int netCredited = total - debtRepaid;
+
             int rep = ActiveContract.ReputationReward + (stormBonus > 0 ? 15 : 0);
 
-            PlayerCash += total;
+            PlayerCash += netCredited;
             VocationalReputation += rep;
 
             result = new ContractCompletionResult
@@ -467,8 +480,11 @@ namespace AmericanDiesel.Simulation
                 BasePayout = basePay,
                 StormBonus = stormBonus,
                 CleanDeliveryBonus = cleanBonus,
+                BackingBonus = backingBonus,
                 DamagePenalty = penalty,
+                WreckerDebtDeducted = debtRepaid,
                 TotalPayout = total,
+                NetCashCredited = netCredited,
                 ReputationEarned = rep
             };
 
@@ -477,7 +493,10 @@ namespace AmericanDiesel.Simulation
             return true;
         }
 
-        public ContractCompletionResult CompleteActiveContract(float cargoDamagePercent, float weatherWetness)
+        public ContractCompletionResult CompleteActiveContract(
+            float cargoDamagePercent,
+            float weatherWetness,
+            float backingDifficultyBonusRate = 0f)
         {
             if (ActiveContract == null) throw new InvalidOperationException("No active contract to complete.");
             if (!TryCompleteActiveContract(
@@ -487,7 +506,8 @@ namespace AmericanDiesel.Simulation
                 cargoDamagePercent,
                 weatherWetness,
                 out ContractCompletionResult result,
-                out string reason))
+                out string reason,
+                backingDifficultyBonusRate))
             {
                 throw new InvalidOperationException(reason);
             }
@@ -495,7 +515,22 @@ namespace AmericanDiesel.Simulation
         }
 
         /// <summary>
-        /// Purchases diesel fuel at a truck stop, returning actual liters pumped and dollar cost.
+        /// Charges a Heavy Wrecker recovery fee. Takes what is available from PlayerCash and
+        /// records any unpaid remainder as WreckerDebtUsd (repaid automatically from future payouts)
+        /// so recovery is never free below $850 and never soft-locks the player.
+        /// </summary>
+        public void ChargeWreckerRecovery(int feeUsd, out int paidFromCash, out int addedToDebt)
+        {
+            int clampedFee = Math.Max(0, feeUsd);
+            paidFromCash = Math.Min(PlayerCash, clampedFee);
+            PlayerCash -= paidFromCash;
+            addedToDebt = clampedFee - paidFromCash;
+            WreckerDebtUsd += addedToDebt;
+        }
+
+        /// <summary>
+        /// Purchases diesel fuel at a truck stop while carrying fractional dollar remainders
+        /// forward across frames so pumping 400 L at 60 FPS costs the exact same as a single purchase.
         /// </summary>
         public bool TryPurchaseFuel(
             float requestedLiters,
@@ -505,26 +540,32 @@ namespace AmericanDiesel.Simulation
         {
             purchasedLiters = 0f;
             dollarCost = 0;
-            if (requestedLiters <= 0.01f || pricePerGallon <= 0f) return false;
+            if (requestedLiters <= 0.0001f || pricePerGallon <= 0f) return false;
 
-            float gallonsNeeded = requestedLiters / LitersPerUsGallon;
-            int fullCost = (int)Math.Ceiling(gallonsNeeded * pricePerGallon);
+            double exactCost = (requestedLiters / (double)LitersPerUsGallon) * pricePerGallon;
+            double totalPending = _fuelFractionalDebtDollars + exactCost;
 
-            if (fullCost <= PlayerCash)
+            if (totalPending <= PlayerCash + 1e-6)
             {
+                int wholeDollars = (int)Math.Floor(totalPending + 1e-9);
+                if (wholeDollars > PlayerCash) wholeDollars = PlayerCash;
+
+                _fuelFractionalDebtDollars = Math.Max(0.0, totalPending - wholeDollars);
+                PlayerCash -= wholeDollars;
+                dollarCost = wholeDollars;
                 purchasedLiters = requestedLiters;
-                dollarCost = fullCost;
-                PlayerCash -= dollarCost;
                 return true;
             }
 
-            if (PlayerCash <= 0) return false;
+            double maxAffordableDollars = PlayerCash - _fuelFractionalDebtDollars;
+            if (maxAffordableDollars <= 1e-6) return false;
 
-            float affordableGallons = PlayerCash / pricePerGallon;
-            purchasedLiters = affordableGallons * LitersPerUsGallon;
+            double affordableGallons = maxAffordableDollars / pricePerGallon;
+            purchasedLiters = (float)(affordableGallons * LitersPerUsGallon);
             dollarCost = PlayerCash;
             PlayerCash = 0;
-            return purchasedLiters > 0.01f;
+            _fuelFractionalDebtDollars = 0.0;
+            return purchasedLiters > 0.0001f;
         }
 
         public bool TrySpendCash(int amount)
