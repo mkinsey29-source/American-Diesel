@@ -2,13 +2,18 @@ import sys,os;sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__f
 import numpy as np,random
 from lib import *
 import lib
+FR=[None]
+def fx(p):
+    f=FR[0]
+    if not f:return p
+    x,y=p[0]-f[3],p[1]-f[4];c,s=math.cos(f[2]),math.sin(f[2]);return (f[0]+x*c-y*s,f[1]+x*s+y*c,*p[2:])
 class B:
     """mesh batcher: thousands of boxes/quads in one object, metre UVs, per-face colour"""
     def __init__(s,n,m):s.n=n;s.m=m;s.V=[];s.Q=[];s.U=[];s.C=[]
     def quad(s,a,b,c,d,col=(1,1,1),uv=None,seed=0):
         if uv is None:
             w=math.dist(a,b);h=math.dist(b,c);uv=((0,0),(w,0),(w,h),(0,h))
-        i=len(s.V);s.V+=[a,b,c,d];s.Q.append((i,i+1,i+2,i+3));s.U+=uv;s.C.append((*col,seed))
+        i=len(s.V);s.V+=[fx(a),fx(b),fx(c),fx(d)];s.Q.append((i,i+1,i+2,i+3));s.U+=uv;s.C.append((*col,seed))
     def flat(s,x0,y0,x1,y1,z,col=(1,1,1)):s.quad((x0,y0,z),(x1,y0,z),(x1,y1,z),(x0,y1,z),col,((x0,y0),(x1,y0),(x1,y1),(x0,y1)))
     def rflat(s,x,y,w,l,z,a,col=(1,1,1)):
         c,n=math.cos(a),math.sin(a);P=[(x+u*c-v*n,y+u*n+v*c,z) for u,v in((-w/2,-l/2),(w/2,-l/2),(w/2,l/2),(-w/2,l/2))];s.quad(*P,col)
@@ -20,6 +25,20 @@ class B:
             s.quad((*a,z),(*b,z),(*b,z+h),(*a,z+h),col,((0,0),(k,0),(k,h),(0,h)),sd)
         t=top or s;t.quad(*[(*p,z+h) for p in P],tc or col,tuple(P),sd)
         if bottom:t.quad(*[(*p,z) for p in P[::-1]],tc or col,tuple(P),sd)
+    def poly(s,p,z,col=(1,1,1)):
+        import shapely
+        for g in (p.geoms if hasattr(p,'geoms') else [p]):
+            if g.geom_type!='Polygon' or g.area<.5:continue
+            for t in shapely.constrained_delaunay_triangles(g).geoms:
+                a,b,c=[(float(x),float(y)) for x,y in t.exterior.coords[:3]]
+                if (b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])<0:b,c=c,b
+                d=((c[0]+a[0])/2,(c[1]+a[1])/2);s.quad((*a,z),(*b,z),(*c,z),(*d,z),col,(a,b,c,d))
+    def wall(s,p,z0,z1,col=(.5,.5,.5)):
+        for g in (p.geoms if hasattr(p,'geoms') else [p]):
+            if g.geom_type!='Polygon':continue
+            for r in [g.exterior,*g.interiors]:
+                C=list(r.coords)
+                for a,b in zip(C[:-1],C[1:]):s.quad((*a[:2],z0),(*b[:2],z0),(*b[:2],z1),(*a[:2],z1),col)
     def make(s):
         if not s.Q:return
         me=bpy.data.meshes.new(s.n);nq=len(s.Q);me.vertices.add(len(s.V));me.vertices.foreach_set('co',np.array(s.V,'f').ravel());me.loops.add(nq*4);me.loops.foreach_set('vertex_index',np.array(s.Q,'i').ravel());me.polygons.add(nq);me.polygons.foreach_set('loop_start',np.arange(0,nq*4,4,'i'))
@@ -102,7 +121,7 @@ def facade(n,w,h,a,b0,b1,glass,shop=True,rough=.8):
         gr=g.m('LESS_THAN',Vv,4.3);sx=g.m('DIVIDE',U,3.2*4);sf=g.m('FRACT',sx);sw=g.white(g.m('FLOOR',sx),7.7,c.outputs['Alpha'])
         sg=g.m('MULTIPLY',g.band(sf,.05,.95),g.band(Vv,.45,3.1));mu=g.m('FRACT',g.m('DIVIDE',U,1.6));sg=g.m('MULTIPLY',sg,g.band(mu,.03,.97))
         hs=g.n('HueSaturation');g.l(sw.outputs[1],hs.inputs['Color']);hs.inputs['Saturation'].default_value=.85;hs.inputs['Value'].default_value=.22
-        shopc=g.mix(g.m('MULTIPLY',g.band(Vv,3.25,4.05),g.band(sf,.06,.94)),g.mix(.55,wall,(.05,.05,.05)),hs.outputs[0]);inn=g.mix(g.rng(g.noise(.8,pos,2),.42,.62),(.012,.014,.016),(.30,.20,.10));shopc=g.mix(sg,shopc,inn);col=g.mix(gr,col,shopc);win=g.m('ADD',g.m('MULTIPLY',win,g.m('SUBTRACT',1,gr)),g.m('MULTIPLY',gr,sg))
+        shopc=g.mix(g.m('MULTIPLY',g.band(Vv,3.25,4.05),g.band(sf,.06,.94)),g.mix(.55,wall,(.05,.05,.05)),hs.outputs[0]);inn=g.mix(g.m('GREATER_THAN',g.white(g.m('FLOOR',g.m('DIVIDE',U,1.6)),3.3,c.outputs['Alpha']).outputs[0],.72),(.014,.018,.021),(.10,.075,.045));shopc=g.mix(sg,shopc,inn);col=g.mix(gr,col,shopc);win=g.m('ADD',g.m('MULTIPLY',win,g.m('SUBTRACT',1,gr)),g.m('MULTIPLY',gr,sg))
     return g.out(col,g.rng(win,0,1,rough,.07),g.m('SUBTRACT',1,win),.8,.12)
 def mats():
     m={};pos=lambda g:g.n('NewGeometry').outputs['Position'];att=lambda g:g.n('Attribute',attribute_name='Col').outputs[0]
